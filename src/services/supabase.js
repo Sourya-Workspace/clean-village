@@ -97,36 +97,107 @@ function notifyAuthListeners(event, session) {
 
 async function getValidAccessToken() {
   const session = getStoredSession();
-  if (!session?.access_token) {
+  if (!session?.access_token || !isJwtToken(session.access_token)) {
     return isJwtToken(rawAnonKey) ? rawAnonKey : null;
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (session.expires_at && session.expires_at - nowSec < 60 && session.refresh_token) {
-    try {
-      const res = await fetch(`${rawUrl}/auth/v1/token?grant_type=refresh_token`, {
-        method: 'POST',
-        headers: {
-          apikey: rawAnonKey,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ refresh_token: session.refresh_token }),
-      });
-      if (res.ok) {
-        const refreshed = await res.json();
-        const updatedSession = {
-          ...refreshed,
-          expires_at: refreshed.expires_at || Math.floor(Date.now() / 1000) + (refreshed.expires_in || 3600),
-        };
-        saveStoredSession(updatedSession);
-        notifyAuthListeners('TOKEN_REFRESHED', updatedSession);
-        return updatedSession.access_token;
+  const isExpiredOrExpiring = session.expires_at && session.expires_at - nowSec < 60;
+
+  if (isExpiredOrExpiring) {
+    if (session.refresh_token) {
+      try {
+        const res = await fetch(`${rawUrl}/auth/v1/token?grant_type=refresh_token`, {
+          method: 'POST',
+          headers: {
+            apikey: rawAnonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ refresh_token: session.refresh_token }),
+        });
+        if (res.ok) {
+          const refreshed = await res.json();
+          const updatedSession = {
+            ...session,
+            ...refreshed,
+            user: refreshed.user || session.user,
+            expires_at:
+              refreshed.expires_at ||
+              Math.floor(Date.now() / 1000) + (refreshed.expires_in || 3600),
+          };
+          saveStoredSession(updatedSession);
+          notifyAuthListeners('TOKEN_REFRESHED', updatedSession);
+          return updatedSession.access_token;
+        }
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          saveStoredSession(null);
+          notifyAuthListeners('SIGNED_OUT', null);
+          return isJwtToken(rawAnonKey) ? rawAnonKey : null;
+        }
+      } catch {
+        // Fallback if token is not yet strictly expired
       }
-    } catch {
-      // Fallback to existing token
+    }
+
+    if (session.expires_at && session.expires_at <= nowSec) {
+      saveStoredSession(null);
+      notifyAuthListeners('SIGNED_OUT', null);
+      return isJwtToken(rawAnonKey) ? rawAnonKey : null;
     }
   }
-  return isJwtToken(session.access_token) ? session.access_token : null;
+
+  return session.access_token;
+}
+
+async function consumeAuthRedirectHash() {
+  if (
+    !isSupabaseConfigured ||
+    typeof window === 'undefined' ||
+    !window.location.hash ||
+    !window.location.hash.includes('access_token=')
+  ) {
+    return;
+  }
+
+  try {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const accessToken = hashParams.get('access_token');
+    const refreshToken = hashParams.get('refresh_token');
+    const expiresIn = Number(hashParams.get('expires_in')) || 3600;
+    const expiresAt =
+      Number(hashParams.get('expires_at')) || Math.floor(Date.now() / 1000) + expiresIn;
+
+    if (!isJwtToken(accessToken)) return;
+
+    const userRes = await fetch(`${rawUrl}/auth/v1/user`, {
+      method: 'GET',
+      headers: buildSupabaseHeaders(accessToken),
+    });
+    if (!userRes.ok) return;
+
+    const user = await userRes.json();
+    if (!user?.id) return;
+
+    const session = {
+      access_token: accessToken,
+      refresh_token: refreshToken,
+      expires_in: expiresIn,
+      expires_at: expiresAt,
+      token_type: hashParams.get('token_type') || 'bearer',
+      user,
+    };
+    saveStoredSession(session);
+    if (window.history?.replaceState) {
+      window.history.replaceState(
+        null,
+        document.title,
+        window.location.pathname + window.location.search
+      );
+    }
+    notifyAuthListeners('SIGNED_IN', session);
+  } catch {
+    // Ignore malformed hash parameters
+  }
 }
 
 class PostgrestQueryBuilder {
@@ -431,10 +502,24 @@ export const supabase = {
   auth: {
     async getSession() {
       if (!isSupabaseConfigured) return { data: { session: null }, error: null };
-      const session = getStoredSession();
-      if (!session) return { data: { session: null }, error: null };
-      await getValidAccessToken();
-      return { data: { session: getStoredSession() }, error: null };
+      await consumeAuthRedirectHash();
+      const stored = getStoredSession();
+      if (!stored?.access_token || !isJwtToken(stored.access_token)) {
+        if (stored) saveStoredSession(null);
+        return { data: { session: null }, error: null };
+      }
+      const validToken = await getValidAccessToken();
+      const currentSession = getStoredSession();
+      if (
+        !validToken ||
+        !isJwtToken(validToken) ||
+        !currentSession?.access_token ||
+        !isJwtToken(currentSession.access_token) ||
+        !currentSession?.user?.id
+      ) {
+        return { data: { session: null }, error: null };
+      }
+      return { data: { session: currentSession }, error: null };
     },
 
     async signUp({ email, password, options = {} }) {
@@ -442,7 +527,13 @@ export const supabase = {
         return { data: null, error: { message: 'Supabase is not configured.' } };
       }
       try {
-        const res = await fetch(`${rawUrl}/auth/v1/signup`, {
+        const redirectTo =
+          options.emailRedirectTo ||
+          (typeof window !== 'undefined' ? `${window.location.origin}/login` : '');
+        const signupUrl = redirectTo
+          ? `${rawUrl}/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTo)}`
+          : `${rawUrl}/auth/v1/signup`;
+        const res = await fetch(signupUrl, {
           method: 'POST',
           headers: {
             apikey: rawAnonKey,
@@ -461,9 +552,11 @@ export const supabase = {
             error: { message: body.msg || body.error_description || body.message || 'Sign up failed' },
           };
         }
-        const session = body.access_token
+        const hasValidSessionToken = isJwtToken(body.access_token) && Boolean(body.user?.id);
+        const session = hasValidSessionToken
           ? {
               ...body,
+              user: body.user,
               expires_at: body.expires_at || Math.floor(Date.now() / 1000) + (body.expires_in || 3600),
             }
           : null;
@@ -471,7 +564,8 @@ export const supabase = {
           saveStoredSession(session);
           notifyAuthListeners('SIGNED_IN', session);
         }
-        return { data: { user: body.user || body, session }, error: null };
+        const createdUser = body.user || (body.id ? body : null);
+        return { data: { user: createdUser, session }, error: null };
       } catch (err) {
         return { data: null, error: { message: err.message } };
       }
@@ -606,6 +700,38 @@ export const supabase = {
     } catch (err) {
       return { data: null, error: { message: err.message } };
     }
+  },
+
+  functions: {
+    async invoke(fnName, options = {}) {
+      if (!isSupabaseConfigured) {
+        return { data: null, error: { message: 'Supabase is not configured.' } };
+      }
+      try {
+        const token = await getValidAccessToken();
+        const res = await fetch(`${rawUrl}/functions/v1/${encodeURIComponent(fnName)}`, {
+          method: options.method || 'POST',
+          headers: buildSupabaseHeaders(token, {
+            'Content-Type': 'application/json',
+            ...(options.headers || {}),
+          }),
+          body: options.body ? JSON.stringify(options.body) : undefined,
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            data: null,
+            error: {
+              message: body.error || body.message || `Edge Function ${fnName} failed (${res.status})`,
+              status: res.status,
+            },
+          };
+        }
+        return { data: body, error: null };
+      } catch (err) {
+        return { data: null, error: { message: err.message } };
+      }
+    },
   },
 
   storage: {

@@ -3,12 +3,17 @@ import { isFirebaseConfigured } from '../services/firebase';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { isValidCoordinatePair, formatLocationLabel } from '../services/geocoding';
 import {
+  ensureServiceWorkerRegistered,
+  deliverAppNotification,
+} from '../services/pushNotifications';
+import {
   normalizeComplaintStatus,
   getStatusBadgeLabel,
   getPermittedNextStatuses,
 } from '../components/StatusBadge';
 import {
   INITIAL_USERS,
+  INITIAL_WORKER_REGISTRATIONS,
   INITIAL_COMPLAINTS,
   INITIAL_TASKS,
   INITIAL_SCHEDULES,
@@ -24,6 +29,7 @@ const AppContext = createContext(null);
 
 const STORAGE_KEYS = {
   USERS: 'cv_csp_users_v4',
+  WORKER_REGISTRATIONS: 'cv_csp_worker_regs_v4',
   CURRENT_USER: 'cv_csp_current_user_v4',
   COMPLAINTS: 'cv_csp_complaints_v4',
   COMPLAINT_HISTORY: 'cv_csp_complaint_history_v4',
@@ -38,6 +44,146 @@ const STORAGE_KEYS = {
   SELECTED_LOCATION: 'cv_selected_india_location_v1',
 };
 
+export const WORKER_HEARTBEAT_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes
+
+/**
+ * Normalizes a user/worker profile record from Supabase or Demo Storage.
+ */
+function normalizeUserProfile(p) {
+  if (!p) return null;
+  const role = p.role || 'citizen';
+  const workerApprovalStatus =
+    p.worker_approval_status ||
+    p.workerApprovalStatus ||
+    (role === 'worker' ? 'approved' : 'not_applicable');
+  const accountActive = p.account_active ?? p.accountActive ?? true;
+  const dutyStatus = p.duty_status || p.dutyStatus || 'off_duty';
+  const assignedTeam = p.assigned_team ?? p.assignedTeam ?? '';
+  const assignedArea = p.assigned_area ?? p.assignedArea ?? p.village ?? 'India';
+  const workerCode = p.worker_code ?? p.workerCode ?? '';
+
+  return {
+    ...p,
+    id: p.id,
+    fullName: p.full_name || p.fullName || p.email?.split('@')[0] || 'User',
+    email: p.email || '',
+    mobile: p.mobile || '',
+    role,
+    worker_code: workerCode,
+    workerCode,
+    assigned_team: assignedTeam,
+    assignedTeam,
+    assigned_area: assignedArea,
+    assignedArea,
+    worker_approval_status: workerApprovalStatus,
+    workerApprovalStatus,
+    worker_rejection_reason: p.worker_rejection_reason ?? p.workerRejectionReason ?? '',
+    workerRejectionReason: p.worker_rejection_reason ?? p.workerRejectionReason ?? '',
+    account_active: Boolean(accountActive),
+    accountActive: Boolean(accountActive),
+    duty_status: dutyStatus,
+    dutyStatus,
+    active_assignments_count: Number(p.active_assignments_count ?? p.activeAssignmentsCount ?? 0),
+    activeAssignmentsCount: Number(p.active_assignments_count ?? p.activeAssignmentsCount ?? 0),
+    last_active_at: p.last_active_at || p.lastActiveAt || p.updated_at || p.joinedAt || null,
+    last_heartbeat_at: p.last_heartbeat_at || p.lastHeartbeatAt || p.last_active_at || null,
+    state_name: p.state_name || '',
+    district_name: p.district_name || '',
+    city_name: p.city_name || '',
+    village_name: p.village_name || '',
+    locality: p.locality || '',
+    householdArea: p.household_area ?? p.householdArea ?? '',
+    village: p.village || 'India',
+    greenPoints: Number(p.green_points ?? p.greenPoints ?? 0),
+    totalPointsEarned: Number(p.total_points_earned ?? p.totalPointsEarned ?? 0),
+    totalPointsRedeemed: Number(p.total_points_redeemed ?? p.totalPointsRedeemed ?? 0),
+    optInLeaderboard: p.opt_in_leaderboard ?? p.optInLeaderboard ?? true,
+    notificationPrefs: p.notification_prefs || p.notificationPrefs || {},
+    joinedAt: p.created_at || p.joinedAt || new Date().toISOString(),
+  };
+}
+
+/**
+ * Computes the real-time availability category for an approved worker:
+ * - 'available': On-duty, active heartbeat, 0 active tasks
+ * - 'working': On-duty/Working with >= 1 active assigned task
+ * - 'off_duty': Explicitly marked Off-Duty by the worker
+ * - 'offline': Heartbeat expired (> 3 mins) while not off-duty, or account deactivated
+ */
+export function computeWorkerAvailability(worker, tasksList = [], complaintsList = []) {
+  if (!worker) return { category: 'offline', label: 'Offline', activeTasks: [] };
+  const activeTasks = tasksList.filter(
+    (t) =>
+      (t.assigned_worker_id === worker.id ||
+        t.assignedWorkerId === worker.id ||
+        (t.assigned_worker_code && t.assigned_worker_code === worker.workerCode)) &&
+      ['Assigned', 'Accepted', 'In Progress'].includes(t.status)
+  );
+  const activeComplaints = complaintsList.filter(
+    (c) =>
+      (c.assigned_worker_id === worker.id || c.assignedWorkerId === worker.id) &&
+      ['worker_assigned', 'in_progress'].includes(normalizeComplaintStatus(c.status))
+  );
+  const workloadCount = Math.max(
+    activeTasks.length,
+    activeComplaints.length,
+    Number(worker.activeAssignmentsCount || 0)
+  );
+
+  if (worker.accountActive === false || worker.workerApprovalStatus === 'deactivated') {
+    return {
+      category: 'offline',
+      label: 'Deactivated / Offline',
+      workloadCount,
+      activeTasks,
+      activeComplaints,
+    };
+  }
+
+  const duty = worker.duty_status || worker.dutyStatus || 'off_duty';
+  if (duty === 'off_duty') {
+    return {
+      category: 'off_duty',
+      label: 'Off-Duty',
+      workloadCount,
+      activeTasks,
+      activeComplaints,
+    };
+  }
+
+  const lastBeat = worker.last_heartbeat_at || worker.last_active_at;
+  const beatAgeMs = lastBeat ? Date.now() - new Date(lastBeat).getTime() : Infinity;
+  const isHeartbeatExpired = beatAgeMs > WORKER_HEARTBEAT_TIMEOUT_MS;
+
+  if (isHeartbeatExpired) {
+    return {
+      category: 'offline',
+      label: 'Offline',
+      workloadCount,
+      activeTasks,
+      activeComplaints,
+    };
+  }
+
+  if (workloadCount > 0 || duty === 'working') {
+    return {
+      category: 'working',
+      label: 'Working on Task',
+      workloadCount: Math.max(1, workloadCount),
+      activeTasks,
+      activeComplaints,
+    };
+  }
+
+  return {
+    category: 'available',
+    label: 'Available (On-Duty)',
+    workloadCount: 0,
+    activeTasks,
+    activeComplaints,
+  };
+}
+
 /**
  * Safely normalizes any complaint record from Supabase or Demo Storage
  * without inventing fabricated GPS coordinates.
@@ -51,6 +197,9 @@ function normalizeComplaintRecord(c) {
   const ownerName = c.citizen_name || c.userName || 'Citizen';
   const submittedAt = c.submitted_at || c.submittedAt || new Date().toISOString();
   const updatedAt = c.updated_at || c.updatedAt || submittedAt;
+  const assignedWorkerId = c.assigned_worker_id ?? c.assignedWorkerId ?? null;
+  const assignedWorkerName = c.assigned_worker_name ?? c.assignedWorkerName ?? '';
+  const photoCaptureSource = c.photo_capture_source ?? c.photoCaptureSource ?? 'not_provided';
 
   return {
     ...c,
@@ -80,11 +229,23 @@ function normalizeComplaintRecord(c) {
     location_reviewed_by: c.location_reviewed_by || '',
     location_reviewed_at: c.location_reviewed_at || null,
     assignedTeam: c.assigned_team ?? c.assignedTeam ?? '',
+    assigned_worker_id: assignedWorkerId,
+    assignedWorkerId,
+    assigned_worker_name: assignedWorkerName,
+    assignedWorkerName,
     taskId: c.task_id ?? c.taskId ?? '',
     authorityRemarks: c.authority_remarks ?? c.authorityRemarks ?? '',
     rejectionReason: c.rejection_reason ?? c.rejectionReason ?? '',
     photoUrl: c.photo_url ?? c.photoUrl ?? '',
     resolutionPhotoUrl: c.resolution_photo_url ?? c.resolutionPhotoUrl ?? '',
+    beforeWorkPhotoUrl: c.before_work_photo_url ?? c.beforeWorkPhotoUrl ?? '',
+    afterWorkPhotoUrl: c.after_work_photo_url ?? c.afterWorkPhotoUrl ?? '',
+    photo_capture_source: photoCaptureSource,
+    photoCaptureSource,
+    photo_gps_latitude: c.photo_gps_latitude ?? c.photoGpsLatitude ?? null,
+    photo_gps_longitude: c.photo_gps_longitude ?? c.photoGpsLongitude ?? null,
+    photo_gps_accuracy_meters: c.photo_gps_accuracy_meters ?? c.photoGpsAccuracyMeters ?? null,
+    photo_captured_at: c.photo_captured_at ?? c.photoCapturedAt ?? null,
     pointsAwarded: Boolean(c.points_awarded ?? c.pointsAwarded),
     submittedAt,
     submitted_at: submittedAt,
@@ -199,9 +360,15 @@ export function buildStatusNotificationContent(complaintId, rawNewStatus) {
 }
 
 export function AppProvider({ children }) {
-  const [users, setUsers] = useState(() => loadFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS));
+  const [users, setUsers] = useState(() =>
+    loadFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS, normalizeUserProfile)
+  );
+  const [workerRegistrations, setWorkerRegistrations] = useState(() =>
+    loadFromStorage(STORAGE_KEYS.WORKER_REGISTRATIONS, INITIAL_WORKER_REGISTRATIONS)
+  );
+  // Never trust a cached localStorage user ID as proof of Supabase authentication
   const [currentUserId, setCurrentUserId] = useState(() =>
-    loadFromStorage(STORAGE_KEYS.CURRENT_USER, null)
+    isSupabaseConfigured ? null : loadFromStorage(STORAGE_KEYS.CURRENT_USER, null)
   );
   const [allComplaintsState, setAllComplaintsState] = useState(() =>
     loadFromStorage(STORAGE_KEYS.COMPLAINTS, INITIAL_COMPLAINTS, normalizeComplaintRecord)
@@ -239,11 +406,18 @@ export function AppProvider({ children }) {
   );
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [toast, setToast] = useState(null);
+  const [popupAlert, setPopupAlert] = useState(null);
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
 
-  // Track shown notification toast IDs so the same toast is never displayed repeatedly
+  // Track shown notification toast/popup IDs so the same alert is never displayed repeatedly
   const shownNotificationToastIds = useRef(new Set());
+  const shownPopupAlertIds = useRef(new Set());
   const broadcastChannelRef = useRef(null);
+
+  // Register Service Worker on startup for PWA + Push Notifications
+  useEffect(() => {
+    ensureServiceWorkerRegistered();
+  }, []);
 
   const showToast = (message, type = 'success', dedupeKey = null) => {
     if (dedupeKey && shownNotificationToastIds.current.has(dedupeKey)) {
@@ -259,13 +433,42 @@ export function AppProvider({ children }) {
     }, 4000);
   };
 
+  const dismissPopupAlert = () => {
+    setPopupAlert(null);
+  };
+
+  const triggerMobilePopupAlert = (notif, userPrefs = {}) => {
+    if (!notif) return;
+    const dedupeKey =
+      notif.idempotency_key || notif.id || `popup:${notif.title}:${notif.message}`;
+    if (shownPopupAlertIds.current.has(dedupeKey)) {
+      return;
+    }
+    shownPopupAlertIds.current.add(dedupeKey);
+
+    setPopupAlert({
+      ...notif,
+      _popupTimestamp: Date.now(),
+    });
+
+    deliverAppNotification(notif, userPrefs);
+  };
+
   // Persist local state when in Demo Mode (or as cache)
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
   }, [users]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUserId));
+    localStorage.setItem(STORAGE_KEYS.WORKER_REGISTRATIONS, JSON.stringify(workerRegistrations));
+  }, [workerRegistrations]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) {
+      localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+    } else {
+      localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUserId));
+    }
   }, [currentUserId]);
 
   useEffect(() => {
@@ -335,18 +538,26 @@ export function AppProvider({ children }) {
               buildInitialHistoryFromComplaints(INITIAL_COMPLAINTS)
             )
           );
+          setTasks(loadFromStorage(STORAGE_KEYS.TASKS, INITIAL_TASKS));
+          setWorkerRegistrations(
+            loadFromStorage(STORAGE_KEYS.WORKER_REGISTRATIONS, INITIAL_WORKER_REGISTRATIONS)
+          );
           setNotifications(loadFromStorage(STORAGE_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS));
           setPointTransactions(
             loadFromStorage(STORAGE_KEYS.TRANSACTIONS, INITIAL_POINT_TRANSACTIONS)
           );
-          setUsers(loadFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS));
+          setUsers(loadFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS, normalizeUserProfile));
           if (
             msg.toastForUserId &&
             currentUser &&
             msg.toastForUserId === currentUser.id &&
             msg.toastMessage
           ) {
-            showToast(msg.toastMessage, msg.toastType || 'info', msg.dedupeKey);
+            if (msg.notifObject) {
+              triggerMobilePopupAlert(msg.notifObject, currentUser.notificationPrefs);
+            } else {
+              showToast(msg.toastMessage, msg.toastType || 'info', msg.dedupeKey);
+            }
           }
         }
       };
@@ -377,51 +588,74 @@ export function AppProvider({ children }) {
       .eq('id', authUser.id)
       .maybeSingle();
 
+    const metaRegType = authUser.user_metadata?.registration_type;
     const mappedUser = profileRow
-      ? {
-          id: profileRow.id,
-          fullName: profileRow.full_name,
-          email: profileRow.email,
-          mobile: profileRow.mobile || '',
-          role: profileRow.role || 'citizen',
-          state_name: profileRow.state_name || '',
-          district_name: profileRow.district_name || '',
-          city_name: profileRow.city_name || '',
-          village_name: profileRow.village_name || '',
-          locality: profileRow.locality || '',
-          householdArea: profileRow.household_area || '',
-          village: profileRow.village || 'India',
-          greenPoints: profileRow.green_points || 0,
-          totalPointsEarned: profileRow.total_points_earned || 0,
-          totalPointsRedeemed: profileRow.total_points_redeemed || 0,
-          optInLeaderboard: profileRow.opt_in_leaderboard ?? true,
-          notificationPrefs: profileRow.notification_prefs || {},
-          joinedAt: profileRow.created_at,
-        }
-      : {
+      ? normalizeUserProfile(profileRow)
+      : normalizeUserProfile({
           id: authUser.id,
           fullName: authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || 'Citizen',
           email: authUser.email,
+          mobile: authUser.user_metadata?.mobile || '',
           role: 'citizen',
+          assigned_team: authUser.user_metadata?.preferred_team || '',
+          assigned_area: authUser.user_metadata?.working_area || 'India',
+          worker_approval_status:
+            metaRegType === 'worker_self_register' ? 'pending' : 'not_applicable',
           greenPoints: 0,
           totalPointsEarned: 0,
           totalPointsRedeemed: 0,
-          village: 'India',
-        };
+          village: authUser.user_metadata?.village || 'India',
+        });
 
-    setUsers((prev) => {
-      const others = prev.filter((u) => u.id !== mappedUser.id);
-      return [mappedUser, ...others];
-    });
+    if (mappedUser.role === 'authority') {
+      const { data: allProfileRows } = await supabase
+        .from('profiles')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (Array.isArray(allProfileRows) && allProfileRows.length > 0) {
+        setUsers(allProfileRows.map(normalizeUserProfile));
+      } else {
+        setUsers((prev) => {
+          const others = prev.filter((u) => u.id !== mappedUser.id);
+          return [mappedUser, ...others];
+        });
+      }
+
+      const { data: workerRegRows } = await supabase
+        .from('worker_registration_requests')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (Array.isArray(workerRegRows)) {
+        setWorkerRegistrations(workerRegRows);
+      }
+    } else {
+      setUsers((prev) => {
+        const others = prev.filter((u) => u.id !== mappedUser.id);
+        return [mappedUser, ...others];
+      });
+
+      if (mappedUser.workerApprovalStatus !== 'not_applicable' || mappedUser.role === 'worker') {
+        const { data: myRegRows } = await supabase
+          .from('worker_registration_requests')
+          .select('*')
+          .eq('user_id', mappedUser.id);
+        if (Array.isArray(myRegRows) && myRegRows.length > 0) {
+          setWorkerRegistrations(myRegRows);
+        }
+      }
+    }
+
     setCurrentUserId(mappedUser.id);
 
-    // 2. Role-Scoped Complaint Query (Mandatory Section 6 Privacy Enforcement)
+    // 2. Role-Scoped Complaint Query (Mandatory Privacy Enforcement)
     let complaintsQuery = supabase
       .from('complaints')
       .select('*')
       .order('submitted_at', { ascending: false });
 
-    if (mappedUser.role !== 'authority') {
+    if (mappedUser.role === 'worker') {
+      complaintsQuery = complaintsQuery.eq('assigned_worker_id', mappedUser.id);
+    } else if (mappedUser.role !== 'authority') {
       // Citizens strictly fetch ONLY their own complaints
       complaintsQuery = complaintsQuery.eq('citizen_user_id', mappedUser.id);
     }
@@ -429,6 +663,41 @@ export function AppProvider({ children }) {
     const { data: dbComplaints } = await complaintsQuery;
     if (Array.isArray(dbComplaints)) {
       setAllComplaintsState(dbComplaints.map(normalizeComplaintRecord));
+    }
+
+    // 2b. Role-Scoped Cleaning Tasks Query (for Admin and Workers)
+    if (mappedUser.role === 'authority' || mappedUser.role === 'worker') {
+      let tasksQuery = supabase
+        .from('cleaning_tasks')
+        .select('*')
+        .order('assigned_at', { ascending: false });
+      if (mappedUser.role === 'worker') {
+        tasksQuery = tasksQuery.eq('assigned_worker_id', mappedUser.id);
+      }
+      const { data: dbTasks } = await tasksQuery;
+      if (Array.isArray(dbTasks)) {
+        setTasks(
+          dbTasks.map((t) => ({
+            ...t,
+            id: t.id,
+            complaintId: t.complaint_id,
+            assignedWorkerId: t.assigned_worker_id,
+            assignedWorkerName: t.assigned_worker_name || '',
+            assignedWorkerCode: t.assigned_worker_code || '',
+            assignedTeam: t.assigned_team,
+            assignedAt: t.assigned_at,
+            targetDate: t.target_date,
+            acceptedAt: t.accepted_at,
+            startedAt: t.started_at,
+            completedAt: t.completed_at,
+            completionRemarks: t.completion_remarks || '',
+            workerNotes: t.worker_notes || '',
+            beforePhotoUrl: t.before_photo_url || '',
+            afterPhotoUrl: t.after_photo_url || '',
+            updatedBy: t.updated_by || '',
+          }))
+        );
+      }
     }
 
     // 3. Role-Scoped Complaint History Query (Citizens use citizen_complaint_timeline view without internal_admin_note)
@@ -455,7 +724,13 @@ export function AppProvider({ children }) {
           userId: n.recipient_user_id,
           read: Boolean(n.is_read),
           createdAt: n.created_at,
-          link: n.metadata?.link || '/',
+          link:
+            n.metadata?.link ||
+            (mappedUser.role === 'worker'
+              ? '/worker/dashboard'
+              : mappedUser.role === 'authority'
+              ? '/authority/dashboard'
+              : '/citizen/dashboard'),
         }))
       );
     }
@@ -492,19 +767,25 @@ export function AppProvider({ children }) {
     let mounted = true;
     supabase.auth.getSession().then(({ data }) => {
       if (!mounted) return;
-      if (data?.session?.user) {
-        fetchAuthorizedSupabaseData(data.session.user).finally(() => {
+      const activeSession = data?.session;
+      if (activeSession?.access_token && activeSession?.user?.id) {
+        fetchAuthorizedSupabaseData(activeSession.user).finally(() => {
           if (mounted) setAuthLoading(false);
         });
       } else {
+        setCurrentUserId(null);
         setAuthLoading(false);
       }
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_IN' && session?.user) {
+      if (
+        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') &&
+        session?.access_token &&
+        session?.user?.id
+      ) {
         fetchAuthorizedSupabaseData(session.user);
-      } else if (event === 'SIGNED_OUT') {
+      } else if (event === 'SIGNED_OUT' || !session?.access_token || !session?.user?.id) {
         setCurrentUserId(null);
       }
     });
@@ -515,7 +796,7 @@ export function AppProvider({ children }) {
     };
   }, []);
 
-  // Subscribe to Supabase Realtime for live notifications, complaint updates, and profile balance changes
+  // Subscribe to Supabase Realtime for live notifications, complaint updates, worker availability, and profile balance changes
   useEffect(() => {
     if (!isSupabaseConfigured || !currentUser?.id) return;
 
@@ -536,24 +817,30 @@ export function AppProvider({ children }) {
             userId: payload.new.recipient_user_id,
             read: Boolean(payload.new.is_read),
             createdAt: payload.new.created_at,
-            link: payload.new.metadata?.link || '/',
+            link:
+              payload.new.metadata?.link ||
+              (currentUser.role === 'worker'
+                ? '/worker/tasks'
+                : currentUser.role === 'authority'
+                ? '/authority/dashboard'
+                : '/citizen/dashboard'),
           };
           setNotifications((prev) => {
             if (prev.some((existing) => existing.id === n.id)) return prev;
             return [n, ...prev];
           });
+          triggerMobilePopupAlert(n, currentUser.notificationPrefs);
           showToast(`${n.title}: ${n.message}`, 'info', `notif-toast-${n.id}`);
-          // Refresh citizen Green Points balance, transactions, and complaints when a reward or status notification arrives
           fetchAuthorizedSupabaseData(currentUser);
         }
       )
       .on(
         'postgres_changes',
         {
-          event: 'UPDATE',
+          event: '*',
           schema: 'public',
           table: 'profiles',
-          filter: `id=eq.${currentUser.id}`,
+          filter: currentUser.role === 'authority' ? undefined : `id=eq.${currentUser.id}`,
         },
         () => {
           fetchAuthorizedSupabaseData(currentUser);
@@ -568,10 +855,47 @@ export function AppProvider({ children }) {
           filter:
             currentUser.role === 'authority'
               ? undefined
+              : currentUser.role === 'worker'
+              ? `assigned_worker_id=eq.${currentUser.id}`
               : `citizen_user_id=eq.${currentUser.id}`,
         },
         () => {
           fetchAuthorizedSupabaseData(currentUser);
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'cleaning_tasks',
+          filter:
+            currentUser.role === 'authority'
+              ? undefined
+              : currentUser.role === 'worker'
+              ? `assigned_worker_id=eq.${currentUser.id}`
+              : undefined,
+        },
+        () => {
+          if (currentUser.role === 'authority' || currentUser.role === 'worker') {
+            fetchAuthorizedSupabaseData(currentUser);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'worker_registration_requests',
+        },
+        () => {
+          if (
+            currentUser.role === 'authority' ||
+            currentUser.workerApprovalStatus !== 'not_applicable'
+          ) {
+            fetchAuthorizedSupabaseData(currentUser);
+          }
         }
       )
       .subscribe();
@@ -581,18 +905,62 @@ export function AppProvider({ children }) {
     };
   }, [currentUser?.id, currentUser?.role]);
 
+  // Worker Heartbeat Interval (Updates worker's last_heartbeat_at every 45s while active)
+  useEffect(() => {
+    if (
+      !currentUser ||
+      currentUser.role !== 'worker' ||
+      currentUser.workerApprovalStatus !== 'approved' ||
+      currentUser.accountActive === false
+    ) {
+      return;
+    }
+
+    const sendHeartbeat = async () => {
+      const nowIso = new Date().toISOString();
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === currentUser.id
+            ? { ...u, last_heartbeat_at: nowIso, last_active_at: nowIso }
+            : u
+        )
+      );
+      if (isSupabaseConfigured) {
+        await supabase
+          .rpc('worker_update_duty_heartbeat', {
+            p_duty_status: null,
+            p_is_heartbeat_only: true,
+          })
+          .catch(() => {});
+      }
+    };
+
+    sendHeartbeat();
+    const interval = setInterval(sendHeartbeat, 45000);
+    return () => clearInterval(interval);
+  }, [currentUser?.id, currentUser?.role, currentUser?.workerApprovalStatus, currentUser?.accountActive]);
+
   // ==========================================================================
-  // STRICT CITIZEN vs ADMINISTRATOR DATA SEPARATION (Requirement 6)
+  // STRICT CITIZEN vs ADMINISTRATOR vs WORKER DATA SEPARATION
   // ==========================================================================
   /**
    * `complaints` exposed to the UI is strictly scoped by role:
    * - If logged in as a citizen, ONLY returns complaints owned by `currentUser.id`.
+   * - If logged in as an approved worker, ONLY returns complaints assigned to `currentUser.id`.
    * - If logged in as an authorized administrator, returns all complaints within scope.
    */
   const complaints = useMemo(() => {
     if (!currentUser) return [];
     if (currentUser.role === 'authority') {
       return allComplaintsState;
+    }
+    if (currentUser.role === 'worker') {
+      return allComplaintsState.filter(
+        (c) =>
+          c.assigned_worker_id === currentUser.id ||
+          c.assignedWorkerId === currentUser.id ||
+          (currentUser.assignedTeam && c.assignedTeam === currentUser.assignedTeam)
+      );
     }
     return allComplaintsState.filter(
       (c) => c.citizen_user_id === currentUser.id || c.userId === currentUser.id
@@ -628,11 +996,18 @@ export function AppProvider({ children }) {
     if (!target) {
       return { complaint: null, unauthorized: false };
     }
+    if (currentUser.role === 'authority') {
+      return { complaint: target, unauthorized: false };
+    }
     if (
-      currentUser.role !== 'authority' &&
-      target.citizen_user_id !== currentUser.id &&
-      target.userId !== currentUser.id
+      currentUser.role === 'worker' &&
+      (target.assigned_worker_id === currentUser.id ||
+        target.assignedWorkerId === currentUser.id ||
+        (currentUser.assignedTeam && target.assignedTeam === currentUser.assignedTeam))
     ) {
+      return { complaint: target, unauthorized: false };
+    }
+    if (target.citizen_user_id !== currentUser.id && target.userId !== currentUser.id) {
       return { complaint: null, unauthorized: true };
     }
     return { complaint: target, unauthorized: false };
@@ -749,9 +1124,11 @@ export function AppProvider({ children }) {
   };
 
   const isValidGmail = (email) => /^[a-zA-Z0-9._%+-]+@gmail\.com$/i.test((email || '').trim());
+  const isValidEmail = (email) =>
+    /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/i.test((email || '').trim());
 
   // ==========================================================================
-  // PERSISTENT IDEMPOTENT NOTIFICATION HELPER
+  // PERSISTENT IDEMPOTENT NOTIFICATION HELPER + MOBILE PUSH POPUP TRIGGER
   // ==========================================================================
   const createPersistentNotification = ({
     recipientUserId,
@@ -798,8 +1175,11 @@ export function AppProvider({ children }) {
       return [createdNotif, ...prev];
     });
 
-    if (triggerToast && currentUser && currentUser.id === recipientUserId) {
-      showToast(`${title}: ${message}`, 'info', finalKey);
+    if (currentUser && currentUser.id === recipientUserId && createdNotif) {
+      triggerMobilePopupAlert(createdNotif, currentUser.notificationPrefs);
+      if (triggerToast) {
+        showToast(`${title}: ${message}`, 'info', finalKey);
+      }
     }
 
     return createdNotif;
@@ -864,14 +1244,20 @@ export function AppProvider({ children }) {
   };
 
   // ==========================================================================
-  // AUTHENTICATION (Cross-Device Supabase Auth + Clearly Labeled Demo Mode)
+  // AUTHENTICATION (Citizen, Administrator & Sanitation Worker)
   // ==========================================================================
   const login = async (email, password, expectedTab = 'citizen') => {
     const cleanEmail = (email || '').trim().toLowerCase();
-    if (!isValidGmail(cleanEmail)) {
+    if (expectedTab === 'citizen' && !isValidGmail(cleanEmail)) {
       return {
         success: false,
         error: 'Email ID must be a valid @gmail.com address (e.g., xxxxxx@gmail.com).',
+      };
+    }
+    if (!isValidEmail(cleanEmail)) {
+      return {
+        success: false,
+        error: 'Please enter a valid email address.',
       };
     }
 
@@ -880,22 +1266,35 @@ export function AppProvider({ children }) {
         email: cleanEmail,
         password,
       });
-      if (error || !data?.user) {
+      if (error || !data?.session?.access_token || !data?.session?.user?.id) {
+        setCurrentUserId(null);
         return {
           success: false,
           error: error?.message || 'Invalid email or password.',
         };
       }
 
+      const authUser = data.session.user;
+
       const { data: profile } = await supabase
         .from('profiles')
         .select('*')
-        .eq('id', data.user.id)
+        .eq('id', authUser.id)
         .maybeSingle();
 
       const actualRole = profile?.role || 'citizen';
+      const workerApprovalStatus =
+        profile?.worker_approval_status ||
+        (authUser.user_metadata?.registration_type === 'worker_self_register'
+          ? 'pending'
+          : actualRole === 'worker'
+          ? 'approved'
+          : 'not_applicable');
+      const accountActive = profile?.account_active ?? true;
+
       if (expectedTab === 'admin' && actualRole !== 'authority') {
         await supabase.auth.signOut();
+        setCurrentUserId(null);
         return {
           success: false,
           error:
@@ -903,15 +1302,72 @@ export function AppProvider({ children }) {
         };
       }
 
-      await fetchAuthorizedSupabaseData(data.user);
+      // Check pending / rejected / deactivated worker status (Module 7.4)
+      if (
+        expectedTab === 'worker' ||
+        actualRole === 'worker' ||
+        workerApprovalStatus === 'pending' ||
+        workerApprovalStatus === 'rejected' ||
+        workerApprovalStatus === 'deactivated'
+      ) {
+        if (workerApprovalStatus === 'pending') {
+          await fetchAuthorizedSupabaseData(authUser);
+          return {
+            success: true,
+            workerStatus: 'pending',
+            user: {
+              id: authUser.id,
+              email: cleanEmail,
+              fullName: profile?.full_name || cleanEmail,
+              role: 'citizen',
+              workerApprovalStatus: 'pending',
+            },
+          };
+        }
+        if (workerApprovalStatus === 'rejected') {
+          await supabase.auth.signOut();
+          setCurrentUserId(null);
+          return {
+            success: false,
+            workerStatus: 'rejected',
+            error: `Your worker registration application was not approved.${
+              profile?.worker_rejection_reason
+                ? ` Reason: ${profile.worker_rejection_reason}`
+                : ''
+            }`,
+          };
+        }
+        if (!accountActive || workerApprovalStatus === 'deactivated') {
+          await supabase.auth.signOut();
+          setCurrentUserId(null);
+          return {
+            success: false,
+            workerStatus: 'deactivated',
+            error:
+              'Your sanitation worker account is currently deactivated. Please contact the Administrator.',
+          };
+        }
+        if (expectedTab === 'worker' && actualRole !== 'worker') {
+          await supabase.auth.signOut();
+          setCurrentUserId(null);
+          return {
+            success: false,
+            error:
+              'This account is not registered as an approved Sanitation Worker. Use Citizen Login or apply via Worker Registration.',
+          };
+        }
+      }
+
+      await fetchAuthorizedSupabaseData(authUser);
       showToast(`Signed in as ${profile?.full_name || cleanEmail}`, 'success');
       return {
         success: true,
         user: {
-          id: data.user.id,
+          id: authUser.id,
           email: cleanEmail,
           fullName: profile?.full_name || cleanEmail,
           role: actualRole,
+          workerApprovalStatus,
         },
       };
     }
@@ -919,17 +1375,40 @@ export function AppProvider({ children }) {
     // Local Demo Mode fallback when Supabase environment variables are not yet configured
     const user = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (!user) {
+      const pendingReg = workerRegistrations.find(
+        (r) => r.email?.toLowerCase() === cleanEmail
+      );
+      if (pendingReg) {
+        if (pendingReg.approval_status === 'pending') {
+          return {
+            success: false,
+            workerStatus: 'pending',
+            error:
+              'Your worker registration has been submitted and is currently awaiting administrator approval.',
+          };
+        }
+        if (pendingReg.approval_status === 'rejected') {
+          return {
+            success: false,
+            workerStatus: 'rejected',
+            error: `Your worker registration was rejected.${
+              pendingReg.rejection_reason ? ` Reason: ${pendingReg.rejection_reason}` : ''
+            }`,
+          };
+        }
+      }
       return {
         success: false,
         error:
-          'No account found with this @gmail.com address in Demo Mode. Connect Supabase in .env for shared cross-device accounts, or register a citizen account.',
+          'No account found with this email address in Demo Mode. Connect Supabase in .env for shared cross-device accounts, or register a new account.',
       };
     }
 
     if (expectedTab === 'admin' && user.role !== 'authority') {
       return {
         success: false,
-        error: 'Unauthorized: Only the provisioned Administrator account can access the Admin portal.',
+        error:
+          'Unauthorized: Only the provisioned Administrator account can access the Admin portal.',
       };
     }
 
@@ -937,6 +1416,31 @@ export function AppProvider({ children }) {
       return {
         success: false,
         error: 'Incorrect password for this account.',
+      };
+    }
+
+    if (user.workerApprovalStatus === 'rejected') {
+      return {
+        success: false,
+        workerStatus: 'rejected',
+        error: `Your worker registration was rejected.${
+          user.workerRejectionReason ? ` Reason: ${user.workerRejectionReason}` : ''
+        }`,
+      };
+    }
+
+    if (user.accountActive === false || user.workerApprovalStatus === 'deactivated') {
+      return {
+        success: false,
+        workerStatus: 'deactivated',
+        error: 'Your worker account has been deactivated by the Administrator.',
+      };
+    }
+
+    if (expectedTab === 'worker' && user.role !== 'worker' && user.workerApprovalStatus !== 'pending') {
+      return {
+        success: false,
+        error: 'This account is not an approved Sanitation Worker account.',
       };
     }
 
@@ -957,16 +1461,19 @@ export function AppProvider({ children }) {
       ? users.find((u) => u.id === demoUserId)
       : role === 'authority'
       ? users.find((u) => u.role === 'authority')
+      : role === 'worker'
+      ? users.find((u) => u.role === 'worker' && u.workerApprovalStatus === 'approved')
       : users.find((u) => u.role === 'citizen');
 
     if (target) {
       setCurrentUserId(target.id);
-      showToast(
-        `Demo Mode: Switched to ${target.role === 'authority' ? 'Administrator' : 'Citizen'} (${
-          target.fullName
-        })`,
-        'info'
-      );
+      const roleLabel =
+        target.role === 'authority'
+          ? 'Administrator'
+          : target.role === 'worker'
+          ? 'Sanitation Worker'
+          : 'Citizen';
+      showToast(`Demo Mode: Switched to ${roleLabel} (${target.fullName})`, 'info');
       return target;
     }
     return null;
@@ -1028,15 +1535,32 @@ export function AppProvider({ children }) {
         return { success: false, error: error.message };
       }
 
-      if (data?.user) {
-        await fetchAuthorizedSupabaseData(data.user);
+      const activeSession = data?.session;
+      const hasValidSession = Boolean(
+        activeSession?.access_token && activeSession?.user?.id
+      );
+
+      if (!hasValidSession) {
+        // When email confirmation is enabled, Supabase returns data.user with data.session === null.
+        // Never treat the user as logged in until they confirm their email and sign in.
+        setCurrentUserId(null);
+        const confirmationMessage = `Registration successful for ${cleanEmail}! Please check your email inbox and click the confirmation link, then sign in with your password.`;
+        showToast(confirmationMessage, 'info');
+        return {
+          success: true,
+          requiresEmailConfirmation: true,
+          message: confirmationMessage,
+          user: null,
+        };
       }
+
+      await fetchAuthorizedSupabaseData(activeSession.user);
       showToast(`Citizen account (${cleanEmail}) registered in Supabase!`, 'success');
       return {
         success: true,
-        requiresEmailConfirmation: !data?.session,
+        requiresEmailConfirmation: false,
         user: {
-          id: data?.user?.id,
+          id: activeSession.user.id,
           email: cleanEmail,
           fullName: fullName.trim(),
           role: 'citizen',
@@ -1111,6 +1635,692 @@ export function AppProvider({ children }) {
     }
     showToast(`Password reset instructions sent to ${cleanEmail}.`, 'info');
     return { success: true };
+  };
+
+  // ==========================================================================
+  // MODULE 7.1, 7.2, 7.3 & 7.4: DUAL WORKER ACCOUNT CREATION & APPROVAL SYSTEM
+  // ==========================================================================
+  const registerWorker = async (payload) => {
+    const {
+      fullName,
+      email,
+      mobile,
+      password,
+      confirmPassword,
+      preferredTeam = '',
+      workingArea = '',
+      stateName = '',
+      districtName = '',
+      cityOrVillage = '',
+    } = payload;
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!fullName || !fullName.trim()) {
+      return { success: false, error: 'Full name is required.' };
+    }
+    if (!isValidEmail(cleanEmail)) {
+      return { success: false, error: 'Please enter a valid email address.' };
+    }
+    if (!mobile || !/^[6-9]\d{9}$/.test(mobile.trim())) {
+      return {
+        success: false,
+        error: 'Please enter a valid 10-digit Indian mobile number.',
+      };
+    }
+    if (!password || password.length < 6) {
+      return {
+        success: false,
+        error: 'Password must be at least 6 characters long.',
+      };
+    }
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      return {
+        success: false,
+        error: 'Password and Confirm Password do not match.',
+      };
+    }
+
+    const formattedArea =
+      workingArea.trim() ||
+      [cityOrVillage, districtName, stateName].filter(Boolean).join(', ') ||
+      'India';
+    const exactSuccessMessage =
+      'Your worker registration has been submitted successfully. Please wait for administrator approval.';
+
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          data: {
+            registration_type: 'worker_self_register',
+            full_name: fullName.trim(),
+            mobile: mobile.trim(),
+            preferred_team: preferredTeam.trim() || 'General Sanitation Squad',
+            working_area: formattedArea,
+            state_name: stateName.trim(),
+            district_name: districtName.trim(),
+            city_name: cityOrVillage.trim(),
+            village_name: cityOrVillage.trim(),
+            village: formattedArea,
+          },
+        },
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      // Ensure a pending worker registration row exists even if DB trigger wasn't updated yet
+      if (data?.user?.id && data?.session?.access_token) {
+        await supabase
+          .from('worker_registration_requests')
+          .upsert(
+            {
+              user_id: data.user.id,
+              full_name: fullName.trim(),
+              email: cleanEmail,
+              mobile: mobile.trim(),
+              preferred_team: preferredTeam.trim() || 'General Sanitation Squad',
+              working_area: formattedArea,
+              state_name: stateName.trim(),
+              district_name: districtName.trim(),
+              village_name: cityOrVillage.trim(),
+              approval_status: 'pending',
+            },
+            { onConflict: 'user_id' }
+          )
+          .catch(() => {});
+
+        await supabase
+          .from('profiles')
+          .update({
+            assigned_team: preferredTeam.trim() || 'General Sanitation Squad',
+            assigned_area: formattedArea,
+            worker_approval_status: 'pending',
+          })
+          .eq('id', data.user.id)
+          .catch(() => {});
+
+        // Sign out pending worker so they cannot access worker routes before approval
+        await supabase.auth.signOut().catch(() => {});
+        setCurrentUserId(null);
+      }
+
+      showToast(exactSuccessMessage, 'info');
+      return {
+        success: true,
+        pendingApproval: true,
+        message: exactSuccessMessage,
+      };
+    }
+
+    // Demo Mode Worker Self-Registration
+    if (
+      users.some((u) => u.email.toLowerCase() === cleanEmail) ||
+      workerRegistrations.some((r) => r.email?.toLowerCase() === cleanEmail)
+    ) {
+      return {
+        success: false,
+        error: 'An account or pending worker registration with this email already exists.',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const newUserId = `user-worker-pending-${Date.now()}`;
+    const newReq = {
+      id: `WREQ-2026-${workerRegistrations.length + 1}`,
+      user_id: newUserId,
+      full_name: fullName.trim(),
+      email: cleanEmail,
+      mobile: mobile.trim(),
+      preferred_team: preferredTeam.trim() || 'General Sanitation Squad',
+      working_area: formattedArea,
+      state_name: stateName.trim(),
+      district_name: districtName.trim(),
+      village_name: cityOrVillage.trim(),
+      approval_status: 'pending',
+      rejection_reason: '',
+      worker_code: null,
+      created_at: nowIso,
+    };
+
+    const newPendingUser = normalizeUserProfile({
+      id: newUserId,
+      fullName: fullName.trim(),
+      email: cleanEmail,
+      mobile: mobile.trim(),
+      passwordHash: `demo_hashed_${password}`,
+      role: 'citizen', // Never grants worker or authority role on self-registration!
+      assigned_team: preferredTeam.trim() || 'General Sanitation Squad',
+      assigned_area: formattedArea,
+      worker_approval_status: 'pending',
+      account_active: true,
+      duty_status: 'off_duty',
+      state_name: stateName.trim(),
+      district_name: districtName.trim(),
+      village_name: cityOrVillage.trim(),
+      village: formattedArea,
+      joinedAt: nowIso,
+    });
+
+    setWorkerRegistrations((prev) => [newReq, ...prev]);
+    setUsers((prev) => [newPendingUser, ...prev]);
+
+    // Notify Administrators of New Worker Registration Submitted
+    const adminUsers = users.filter((u) => u.role === 'authority');
+    for (const admin of adminUsers) {
+      const notif = createPersistentNotification({
+        recipientUserId: admin.id,
+        targetRole: 'authority',
+        title: 'New Worker Registration Submitted',
+        message: `Worker applicant ${fullName.trim()} (${cleanEmail}) applied for ${
+          preferredTeam || 'Sanitation Squad'
+        } in ${formattedArea}.`,
+        type: 'worker_registration_submitted',
+        idempotencyKey: `notif:worker_reg_submitted:${admin.id}:${newReq.id}`,
+        metadata: {
+          link: '/authority/workers',
+          request_id: newReq.id,
+          applicant_name: fullName.trim(),
+        },
+      });
+      broadcastRealtimeSync({
+        toastForUserId: admin.id,
+        toastMessage: `New Worker Registration: ${fullName.trim()} (${formattedArea})`,
+        toastType: 'info',
+        dedupeKey: `worker-reg-${newReq.id}`,
+        notifObject: notif,
+      });
+    }
+
+    showToast(exactSuccessMessage, 'info');
+    return {
+      success: true,
+      pendingApproval: true,
+      message: exactSuccessMessage,
+    };
+  };
+
+  // Module 7.1: Admin Directly Creates Approved Worker Account
+  const adminCreateWorker = async (payload) => {
+    if (!currentUser || currentUser.role !== 'authority') {
+      return {
+        success: false,
+        error: 'Unauthorized: Only an Administrator can create worker accounts.',
+      };
+    }
+
+    const {
+      fullName,
+      email,
+      mobile,
+      workerCode,
+      assignedTeam,
+      assignedArea,
+      password,
+      accountActive = true,
+    } = payload;
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!fullName?.trim() || !isValidEmail(cleanEmail) || !password || password.length < 6) {
+      return {
+        success: false,
+        error: 'Full name, valid email, and password (minimum 6 characters) are required.',
+      };
+    }
+
+    const finalWorkerCode =
+      (workerCode || '').trim() ||
+      `WRK-${new Date().getFullYear()}-${String(1000 + users.filter((u) => u.role === 'worker').length + 1)}`;
+
+    if (isSupabaseConfigured) {
+      const { data: fnData, error: fnError } = await supabase.functions.invoke(
+        'admin-create-worker',
+        {
+          body: {
+            fullName: fullName.trim(),
+            email: cleanEmail,
+            mobile: (mobile || '').trim(),
+            workerCode: finalWorkerCode,
+            assignedTeam: (assignedTeam || 'General Sanitation Squad').trim(),
+            assignedArea: (assignedArea || 'All India').trim(),
+            password,
+            accountActive,
+          },
+        }
+      );
+
+      if (!fnError && fnData?.success) {
+        await fetchAuthorizedSupabaseData(currentUser);
+        showToast(
+          `Worker account created & approved for ${fullName.trim()} (${finalWorkerCode})!`,
+          'success'
+        );
+        return {
+          success: true,
+          worker: fnData.worker,
+        };
+      }
+
+      return {
+        success: false,
+        error:
+          fnError?.message ||
+          fnData?.error ||
+          'Edge Function "admin-create-worker" is not deployed yet. You can run "npm run provision:worker" in terminal or have the worker self-register and approve them here.',
+      };
+    }
+
+    // Demo Mode Admin Worker Creation
+    if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      return {
+        success: false,
+        error: 'A user with this email address already exists.',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const newWorker = normalizeUserProfile({
+      id: `user-worker-${Date.now()}`,
+      fullName: fullName.trim(),
+      email: cleanEmail,
+      mobile: (mobile || '').trim(),
+      passwordHash: `demo_hashed_${password}`,
+      role: 'worker',
+      worker_code: finalWorkerCode,
+      assigned_team: (assignedTeam || 'General Sanitation Squad').trim(),
+      assigned_area: (assignedArea || 'All India').trim(),
+      worker_approval_status: accountActive ? 'approved' : 'deactivated',
+      account_active: Boolean(accountActive),
+      duty_status: 'off_duty',
+      active_assignments_count: 0,
+      last_active_at: nowIso,
+      last_heartbeat_at: nowIso,
+      village: (assignedArea || 'All India').trim(),
+      joinedAt: nowIso,
+    });
+
+    setUsers((prev) => [newWorker, ...prev]);
+
+    createPersistentNotification({
+      recipientUserId: newWorker.id,
+      targetRole: 'worker',
+      title: 'Worker Account Provisioned & Approved',
+      message: `Welcome ${newWorker.fullName}! Your Worker ID is ${finalWorkerCode} (${newWorker.assignedTeam} • ${newWorker.assignedArea}).`,
+      type: 'worker_registration_approved',
+      idempotencyKey: `notif:worker_provisioned:${newWorker.id}`,
+      metadata: { link: '/worker/dashboard', worker_code: finalWorkerCode },
+    });
+
+    showToast(
+      `Approved Worker Account created for ${newWorker.fullName} (${finalWorkerCode})!`,
+      'success'
+    );
+    return { success: true, worker: newWorker };
+  };
+
+  // Module 7.3: Admin Approve or Reject Pending Worker Registration
+  const reviewWorkerRegistration = async (
+    requestId,
+    { decision, workerCode = '', assignedTeam = '', assignedArea = '', rejectionReason = '' }
+  ) => {
+    if (!currentUser || currentUser.role !== 'authority') {
+      return {
+        success: false,
+        error: 'Unauthorized: Only an Administrator can approve or reject worker registrations.',
+      };
+    }
+
+    const targetReq = workerRegistrations.find((r) => r.id === requestId);
+    if (!targetReq) {
+      return { success: false, error: 'Worker registration request not found.' };
+    }
+
+    if (decision === 'rejected' && !rejectionReason.trim()) {
+      return {
+        success: false,
+        error: 'Please provide a clear rejection reason.',
+      };
+    }
+
+    const generatedCode =
+      workerCode.trim() ||
+      targetReq.worker_code ||
+      `WRK-${new Date().getFullYear()}-${String(1000 + users.filter((u) => u.role === 'worker').length + 1)}`;
+    const finalTeam =
+      assignedTeam.trim() || targetReq.preferred_team || 'General Sanitation Squad';
+    const finalArea = assignedArea.trim() || targetReq.working_area || 'India';
+
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.rpc('admin_review_worker_registration', {
+        p_request_id: requestId,
+        p_decision: decision,
+        p_worker_code: generatedCode,
+        p_assigned_team: finalTeam,
+        p_assigned_area: finalArea,
+        p_rejection_reason: rejectionReason.trim() || null,
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      await fetchAuthorizedSupabaseData(currentUser);
+      showToast(
+        decision === 'approved'
+          ? `Approved worker ${targetReq.full_name} (${generatedCode})!`
+          : `Rejected worker registration for ${targetReq.full_name}.`,
+        decision === 'approved' ? 'success' : 'info'
+      );
+      return { success: true, workerCode: generatedCode };
+    }
+
+    // Demo Mode Worker Review
+    const nowIso = new Date().toISOString();
+    setWorkerRegistrations((prev) =>
+      prev.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              approval_status: decision,
+              worker_code: decision === 'approved' ? generatedCode : null,
+              preferred_team: finalTeam,
+              working_area: finalArea,
+              rejection_reason: decision === 'rejected' ? rejectionReason.trim() : '',
+              reviewed_by: currentUser.id,
+              reviewed_at: nowIso,
+            }
+          : r
+      )
+    );
+
+    setUsers((prev) => {
+      const exists = prev.some((u) => u.id === targetReq.user_id);
+      if (exists) {
+        return prev.map((u) => {
+          if (u.id !== targetReq.user_id) return u;
+          return normalizeUserProfile({
+            ...u,
+            role: decision === 'approved' ? 'worker' : 'citizen',
+            worker_code: decision === 'approved' ? generatedCode : '',
+            assigned_team: finalTeam,
+            assigned_area: finalArea,
+            worker_approval_status: decision,
+            worker_rejection_reason: decision === 'rejected' ? rejectionReason.trim() : '',
+            account_active: decision === 'approved',
+            duty_status: 'off_duty',
+            last_active_at: nowIso,
+            last_heartbeat_at: nowIso,
+          });
+        });
+      }
+      if (decision === 'approved') {
+        const createdWorker = normalizeUserProfile({
+          id: targetReq.user_id,
+          fullName: targetReq.full_name,
+          email: targetReq.email,
+          mobile: targetReq.mobile,
+          passwordHash: 'demo_hashed_Worker@123',
+          role: 'worker',
+          worker_code: generatedCode,
+          assigned_team: finalTeam,
+          assigned_area: finalArea,
+          worker_approval_status: 'approved',
+          account_active: true,
+          duty_status: 'on_duty',
+          last_active_at: nowIso,
+          last_heartbeat_at: nowIso,
+          village: finalArea,
+          joinedAt: nowIso,
+        });
+        return [createdWorker, ...prev];
+      }
+      return prev;
+    });
+
+    const notif = createPersistentNotification({
+      recipientUserId: targetReq.user_id,
+      targetRole: 'worker',
+      title:
+        decision === 'approved'
+          ? 'Worker Registration Approved!'
+          : 'Worker Registration Update',
+      message:
+        decision === 'approved'
+          ? `Your CleanVillage sanitation worker account has been approved! Worker ID: ${generatedCode} • Team: ${finalTeam} • Area: ${finalArea}.`
+          : `Your worker registration application was not approved. Reason: ${rejectionReason.trim()}`,
+      type:
+        decision === 'approved'
+          ? 'worker_registration_approved'
+          : 'worker_registration_rejected',
+      idempotencyKey: `notif:worker_review:${requestId}:${decision}`,
+      metadata: {
+        link: decision === 'approved' ? '/worker/dashboard' : '/login',
+        worker_code: generatedCode,
+      },
+    });
+
+    broadcastRealtimeSync({
+      toastForUserId: targetReq.user_id,
+      toastMessage: `${notif.title}: ${notif.message}`,
+      toastType: decision === 'approved' ? 'success' : 'error',
+      dedupeKey: `worker-review-${requestId}-${decision}`,
+      notifObject: notif,
+    });
+
+    showToast(
+      decision === 'approved'
+        ? `Approved worker ${targetReq.full_name} (${generatedCode})!`
+        : `Rejected worker application for ${targetReq.full_name}.`,
+      decision === 'approved' ? 'success' : 'info'
+    );
+    return { success: true, workerCode: generatedCode };
+  };
+
+  // Admin: Activate/Deactivate Worker or Update Team & Area
+  const manageWorkerAccount = async (
+    workerId,
+    { accountActive, assignedTeam, assignedArea, workerCode }
+  ) => {
+    if (!currentUser || currentUser.role !== 'authority') {
+      return { success: false, error: 'Unauthorized action.' };
+    }
+
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.rpc('admin_manage_worker_account', {
+        p_worker_id: workerId,
+        p_account_active: accountActive,
+        p_assigned_team: assignedTeam || null,
+        p_assigned_area: assignedArea || null,
+        p_worker_code: workerCode || null,
+      });
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      await fetchAuthorizedSupabaseData(currentUser);
+      showToast('Worker account updated successfully.', 'success');
+      return { success: true };
+    }
+
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== workerId) return u;
+        const nextActive = accountActive !== undefined ? Boolean(accountActive) : u.accountActive;
+        return normalizeUserProfile({
+          ...u,
+          account_active: nextActive,
+          worker_approval_status: nextActive ? 'approved' : 'deactivated',
+          duty_status: nextActive ? u.dutyStatus : 'off_duty',
+          assigned_team: assignedTeam !== undefined ? assignedTeam : u.assignedTeam,
+          assigned_area: assignedArea !== undefined ? assignedArea : u.assignedArea,
+          worker_code: workerCode !== undefined ? workerCode : u.workerCode,
+        });
+      })
+    );
+    showToast('Worker account settings updated.', 'success');
+    return { success: true };
+  };
+
+  const sendWorkerPasswordReset = async (workerEmail) => {
+    if (!currentUser || currentUser.role !== 'authority') {
+      return { success: false, error: 'Unauthorized action.' };
+    }
+    const cleanEmail = (workerEmail || '').trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      return { success: false, error: 'Invalid worker email address.' };
+    }
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/login`,
+      });
+      if (error) return { success: false, error: error.message };
+    }
+    showToast(`Password reset email sent to ${cleanEmail}.`, 'info');
+    return { success: true };
+  };
+
+  // ==========================================================================
+  // PART 5: WORKER ON-DUTY / OFF-DUTY TOGGLE & AVAILABILITY DASHBOARD ENGINE
+  // ==========================================================================
+  const toggleWorkerDutyStatus = async (targetDutyStatus) => {
+    if (!currentUser || currentUser.role !== 'worker') {
+      return { success: false, error: 'Only an approved sanitation worker can change duty status.' };
+    }
+    const nowIso = new Date().toISOString();
+    const myActiveTasks = tasks.filter(
+      (t) =>
+        (t.assigned_worker_id === currentUser.id || t.assignedWorkerId === currentUser.id) &&
+        ['Assigned', 'Accepted', 'In Progress'].includes(t.status)
+    );
+    const effectiveDuty =
+      targetDutyStatus === 'off_duty'
+        ? 'off_duty'
+        : myActiveTasks.length > 0
+        ? 'working'
+        : 'on_duty';
+
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.rpc('worker_update_duty_heartbeat', {
+        p_duty_status: effectiveDuty,
+        p_is_heartbeat_only: false,
+      });
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      await fetchAuthorizedSupabaseData(currentUser);
+    } else {
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === currentUser.id
+            ? normalizeUserProfile({
+                ...u,
+                duty_status: effectiveDuty,
+                active_assignments_count: myActiveTasks.length,
+                last_active_at: nowIso,
+                last_heartbeat_at: nowIso,
+              })
+            : u
+        )
+      );
+      broadcastRealtimeSync({});
+    }
+
+    showToast(
+      effectiveDuty === 'off_duty'
+        ? 'You are now marked Off-Duty.'
+        : 'You are now On-Duty and visible as Available to the Administrator.',
+      'success'
+    );
+    return { success: true, dutyStatus: effectiveDuty };
+  };
+
+  /**
+   * Computed list of approved workers enriched with their real-time availability category
+   * ('available', 'working', 'off_duty', 'offline'), current assignment, and workload.
+   */
+  const approvedWorkersWithAvailability = useMemo(() => {
+    return users
+      .filter((u) => u.role === 'worker' || u.workerApprovalStatus === 'approved' || u.workerApprovalStatus === 'deactivated')
+      .map((w) => {
+        const availability = computeWorkerAvailability(w, tasks, allComplaintsState);
+        return {
+          ...w,
+          availabilityCategory: availability.category,
+          availabilityLabel: availability.label,
+          workloadCount: availability.workloadCount,
+          activeTasks: availability.activeTasks,
+          activeComplaints: availability.activeComplaints,
+        };
+      });
+  }, [users, tasks, allComplaintsState]);
+
+  // ==========================================================================
+  // PART 3: SUPABASE STORAGE EVIDENCE PHOTO UPLOAD HELPER
+  // ==========================================================================
+  const uploadEvidencePhoto = async ({
+    photoBlob,
+    fallbackDataUrl = '',
+    userId,
+    role = 'citizen',
+    complaintId = null,
+    taskId = null,
+    captureSource = 'gallery_upload',
+    gpsLatitude = null,
+    gpsLongitude = null,
+    gpsAccuracyMeters = null,
+    capturedAt = null,
+  }) => {
+    let finalPhotoUrl = fallbackDataUrl;
+    let storagePath = '';
+
+    if (isSupabaseConfigured && photoBlob && userId) {
+      try {
+        const ext = photoBlob.type?.includes('png') ? 'png' : 'jpg';
+        const fileName = `${userId}/${complaintId || 'evidence'}-${Date.now()}.${ext}`;
+        const { data: uploadData, error: uploadError } = await supabase.storage
+          .from('complaint-evidence')
+          .upload(fileName, photoBlob, {
+            contentType: photoBlob.type || 'image/jpeg',
+            upsert: false,
+          });
+
+        if (!uploadError && uploadData?.path) {
+          storagePath = uploadData.path;
+          const { data: publicUrlData } = supabase.storage
+            .from('complaint-evidence')
+            .getPublicUrl(uploadData.path);
+          if (publicUrlData?.publicUrl) {
+            finalPhotoUrl = publicUrlData.publicUrl;
+          }
+        }
+      } catch {
+        // Gracefully fall back to dataUrl if storage upload encounters a network/bucket issue
+      }
+
+      // Record photo capture metadata in public.photo_capture_metadata
+      if (finalPhotoUrl) {
+        await supabase
+          .from('photo_capture_metadata')
+          .insert({
+            complaint_id: complaintId,
+            task_id: taskId,
+            uploaded_by_user_id: userId,
+            uploader_role: role,
+            photo_url: finalPhotoUrl,
+            storage_path: storagePath,
+            capture_source: captureSource,
+            gps_latitude: gpsLatitude,
+            gps_longitude: gpsLongitude,
+            gps_accuracy_meters: gpsAccuracyMeters,
+            captured_at: capturedAt || new Date().toISOString(),
+            device_user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+          })
+          .catch(() => {});
+      }
+    }
+
+    return { photoUrl: finalPhotoUrl, storagePath };
   };
 
   const logout = async () => {
@@ -1269,17 +2479,39 @@ export function AppProvider({ children }) {
   // ==========================================================================
   // COMPLAINT SUBMISSION, LIFECYCLE TRANSITIONS & NOTIFICATIONS (Sections 2, 3, 5, 7)
   // ==========================================================================
-  const generateComplaintId = (existingList) => {
-    const maxNum = existingList.reduce((max, item) => {
-      const match = item.id && item.id.match(/CV-2026-(\d+)/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        return num > max ? num : max;
+  const generateComplaintId = (existingList = []) => {
+    const existingIds = new Set(
+      (Array.isArray(existingList) ? existingList : [])
+        .map((item) => item?.id)
+        .filter(Boolean)
+    );
+    const year = new Date().getFullYear() || 2026;
+    const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const timeSegment = (Date.now() % 1679616)
+        .toString(36)
+        .toUpperCase()
+        .padStart(4, '0');
+      const randomBytes = new Uint8Array(4);
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        crypto.getRandomValues(randomBytes);
+      } else {
+        for (let i = 0; i < 4; i += 1) {
+          randomBytes[i] = Math.floor(Math.random() * 256);
+        }
       }
-      return max;
-    }, 0);
-    const nextNum = String(maxNum + 1).padStart(4, '0');
-    return `CV-2026-${nextNum}`;
+      let randomSegment = '';
+      for (let i = 0; i < 4; i += 1) {
+        randomSegment += alphabet[randomBytes[i] % alphabet.length];
+      }
+      const candidate = `CV-${year}-${timeSegment}${randomSegment}`;
+      if (!existingIds.has(candidate)) {
+        return candidate;
+      }
+    }
+
+    return `CV-${year}-${Date.now().toString(36).toUpperCase()}`;
   };
 
   const findSimilarComplaints = (areaText, category) => {
@@ -1299,7 +2531,49 @@ export function AppProvider({ children }) {
   };
 
   const submitComplaint = async (data) => {
-    if (!currentUser) {
+    let verifiedCitizenId = currentUser?.id || null;
+    let citizenFullName = currentUser?.fullName || 'Citizen';
+    let citizenHouseholdArea = currentUser?.householdArea || '';
+    let citizenVillage = currentUser?.village || 'India';
+    let citizenEmail = currentUser?.email || '';
+
+    if (isSupabaseConfigured) {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const activeSession = sessionData?.session;
+      const sessionUser = activeSession?.user;
+
+      if (
+        sessionError ||
+        !activeSession ||
+        !activeSession.access_token ||
+        !sessionUser?.id
+      ) {
+        setCurrentUserId(null);
+        const expiredMessage = 'Your login session has expired. Please sign in again.';
+        showToast(expiredMessage, 'error');
+        return {
+          success: false,
+          error: expiredMessage,
+        };
+      }
+
+      verifiedCitizenId = sessionUser.id;
+      citizenEmail = sessionUser.email || currentUser?.email || '';
+      citizenFullName =
+        currentUser?.id === sessionUser.id && currentUser?.fullName
+          ? currentUser.fullName
+          : sessionUser.user_metadata?.full_name ||
+            citizenEmail.split('@')[0] ||
+            'Citizen';
+      citizenHouseholdArea =
+        currentUser?.id === sessionUser.id
+          ? currentUser?.householdArea || ''
+          : sessionUser.user_metadata?.household_area || '';
+      citizenVillage =
+        currentUser?.id === sessionUser.id
+          ? currentUser?.village || 'India'
+          : sessionUser.user_metadata?.village || 'India';
+    } else if (!currentUser?.id) {
       return {
         success: false,
         error: 'Authentication required: Please sign in with your citizen account to submit a complaint.',
@@ -1309,8 +2583,20 @@ export function AppProvider({ children }) {
     const newId = generateComplaintId(allComplaintsState);
     const nowIso = new Date().toISOString();
 
-    const rawLat = data.reported_latitude ?? data.coordinates?.lat ?? null;
-    const rawLng = data.reported_longitude ?? data.coordinates?.lng ?? null;
+    const photoCaptureSource =
+      data.photo_capture_source ||
+      data.photoCaptureSource ||
+      (data.photoUrl ? 'gallery_upload' : 'not_provided');
+    const photoGpsLat = data.photo_gps_latitude ?? data.photoGpsLatitude ?? null;
+    const photoGpsLng = data.photo_gps_longitude ?? data.photoGpsLongitude ?? null;
+    const photoGpsAccuracy =
+      data.photo_gps_accuracy_meters ?? data.photoGpsAccuracyMeters ?? null;
+    const photoCapturedAt = data.photo_captured_at || data.photoCapturedAt || null;
+
+    const rawLat =
+      data.reported_latitude ?? data.coordinates?.lat ?? photoGpsLat ?? null;
+    const rawLng =
+      data.reported_longitude ?? data.coordinates?.lng ?? photoGpsLng ?? null;
     const hasValidCoords = isValidCoordinatePair(rawLat, rawLng);
 
     const stateName = (data.state_name || data.stateName || '').trim();
@@ -1330,29 +2616,48 @@ export function AppProvider({ children }) {
       .join(', ');
 
     const captureMethod = hasValidCoords
-      ? data.location_capture_method === 'gps'
+      ? data.location_capture_method === 'gps' || photoCaptureSource === 'live_camera_gps'
         ? 'gps'
         : 'map_confirmed'
       : 'manual_entry';
 
     const confirmationStatus =
-      captureMethod === 'gps'
+      photoCaptureSource === 'live_camera_gps' && hasValidCoords
+        ? `Live Camera Photo + Verified GPS (${
+            photoGpsAccuracy ? `±${Math.round(photoGpsAccuracy)}m` : 'Confirmed'
+          })`
+        : captureMethod === 'gps'
         ? 'GPS Coordinates Confirmed'
         : captureMethod === 'map_confirmed'
         ? 'Confirmed Map Location'
         : 'Manually Entered Address (No Map Coordinates)';
 
-    // Do NOT fabricate stock/placeholder photos if the citizen did not attach an image
-    const uploadedPhotoUrl = (data.photoUrl || '').trim();
+    // Upload camera/gallery Blob to Supabase Storage if available, or use dataUrl
+    let uploadedPhotoUrl = (data.photoUrl || '').trim();
+    if (data.photoBlob && isSupabaseConfigured) {
+      const uploadRes = await uploadEvidencePhoto({
+        photoBlob: data.photoBlob,
+        fallbackDataUrl: uploadedPhotoUrl,
+        userId: verifiedCitizenId,
+        role: 'citizen',
+        complaintId: newId,
+        captureSource: photoCaptureSource,
+        gpsLatitude: isValidCoordinatePair(photoGpsLat, photoGpsLng) ? Number(photoGpsLat) : null,
+        gpsLongitude: isValidCoordinatePair(photoGpsLat, photoGpsLng) ? Number(photoGpsLng) : null,
+        gpsAccuracyMeters: photoGpsAccuracy ? Number(photoGpsAccuracy) : null,
+        capturedAt: photoCapturedAt,
+      });
+      uploadedPhotoUrl = uploadRes.photoUrl;
+    }
 
     const initialHistoryEntry = {
       id: `HIST-${newId}-1`,
       complaint_id: newId,
       previous_status: null,
       new_status: 'submitted',
-      updated_by_user_id: currentUser.id,
+      updated_by_user_id: verifiedCitizenId,
       actor_role: 'citizen',
-      actor_name: currentUser.fullName,
+      actor_name: citizenFullName,
       public_update_message: `Complaint submitted (${confirmationStatus}).`,
       internal_admin_note: null,
       created_at: nowIso,
@@ -1360,13 +2665,11 @@ export function AppProvider({ children }) {
 
     const newComplaint = normalizeComplaintRecord({
       id: newId,
-      userId: currentUser.id,
-      citizen_user_id: currentUser.id,
-      userName: currentUser.fullName,
-      citizen_name: currentUser.fullName,
-      citizenRegisteredLocality: `${currentUser.householdArea || ''}, ${
-        currentUser.village || ''
-      }`.replace(/^,\s*/, ''),
+      userId: verifiedCitizenId,
+      citizen_user_id: verifiedCitizenId,
+      userName: citizenFullName,
+      citizen_name: citizenFullName,
+      citizenRegisteredLocality: `${citizenHouseholdArea}, ${citizenVillage}`.replace(/^,\s*/, ''),
       title: data.title.trim(),
       category: data.category,
       description: data.description.trim(),
@@ -1395,6 +2698,15 @@ export function AppProvider({ children }) {
       rejectionReason: '',
       photoUrl: uploadedPhotoUrl,
       resolutionPhotoUrl: '',
+      photo_capture_source: photoCaptureSource,
+      photo_gps_latitude: isValidCoordinatePair(photoGpsLat, photoGpsLng)
+        ? Number(photoGpsLat)
+        : null,
+      photo_gps_longitude: isValidCoordinatePair(photoGpsLat, photoGpsLng)
+        ? Number(photoGpsLng)
+        : null,
+      photo_gps_accuracy_meters: photoGpsAccuracy ? Number(photoGpsAccuracy) : null,
+      photo_captured_at: photoCapturedAt,
       pointsAwarded: false,
       submittedAt: nowIso,
       updatedAt: nowIso,
@@ -1404,23 +2716,24 @@ export function AppProvider({ children }) {
         {
           status: 'submitted',
           timestamp: nowIso,
-          actor: `${currentUser.fullName} (Citizen)`,
+          actor: `${citizenFullName} (Citizen)`,
           note: `Complaint submitted (${confirmationStatus}).`,
         },
       ],
     });
 
     if (isSupabaseConfigured) {
-      const { error } = await supabase.from('complaints').insert({
+      const baseInsertPayload = {
         id: newComplaint.id,
-        citizen_user_id: currentUser.id,
-        citizen_name: currentUser.fullName,
+        citizen_user_id: verifiedCitizenId,
+        citizen_name: citizenFullName,
         citizen_registered_locality: newComplaint.citizenRegisteredLocality,
         title: newComplaint.title,
         category: newComplaint.category,
         description: newComplaint.description,
         urgency: newComplaint.urgency,
         status: 'submitted',
+        points_awarded: false,
         state_name: newComplaint.state_name,
         district_name: newComplaint.district_name,
         city_name: newComplaint.city_name,
@@ -1434,11 +2747,32 @@ export function AppProvider({ children }) {
         location_capture_method: newComplaint.location_capture_method,
         location_confirmation_status: newComplaint.location_confirmation_status,
         photo_url: newComplaint.photoUrl,
-      });
+      };
+
+      const extendedInsertPayload = {
+        ...baseInsertPayload,
+        photo_capture_source: newComplaint.photo_capture_source,
+        photo_gps_latitude: newComplaint.photo_gps_latitude,
+        photo_gps_longitude: newComplaint.photo_gps_longitude,
+        photo_gps_accuracy_meters: newComplaint.photo_gps_accuracy_meters,
+        photo_captured_at: newComplaint.photo_captured_at,
+      };
+
+      let { error } = await supabase.from('complaints').insert(extendedInsertPayload);
+      if (error && error.message && error.message.includes('photo_')) {
+        // Fallback if migration 20261101000003 has not been executed on the remote Supabase DB yet
+        const fallbackRes = await supabase.from('complaints').insert(baseInsertPayload);
+        error = fallbackRes.error;
+      }
+
       if (error) {
         return { success: false, error: error.message };
       }
-      await fetchAuthorizedSupabaseData(currentUser);
+      await fetchAuthorizedSupabaseData({
+        id: verifiedCitizenId,
+        email: citizenEmail,
+        user_metadata: { full_name: citizenFullName },
+      });
       showToast(`Complaint ${newId} submitted!`, 'success');
       return { success: true, complaint: newComplaint };
     }
@@ -1468,7 +2802,7 @@ export function AppProvider({ children }) {
     // 2. Administrator Notification(s): Notify every authorized administrator
     const adminUsers = users.filter((u) => u.role === 'authority');
     for (const admin of adminUsers) {
-      createPersistentNotification({
+      const adminNotif = createPersistentNotification({
         recipientUserId: admin.id,
         targetRole: 'authority',
         title: 'New Sanitation Complaint Received',
@@ -1483,14 +2817,14 @@ export function AppProvider({ children }) {
           location: newComplaint.area,
         },
       });
+      broadcastRealtimeSync({
+        toastForUserId: admin.id,
+        toastMessage: `New Sanitation Complaint Received: ${newId} (${newComplaint.category})`,
+        toastType: 'warning',
+        dedupeKey: `admin-new-${newId}`,
+        notifObject: adminNotif,
+      });
     }
-
-    broadcastRealtimeSync({
-      toastForUserId: adminUsers[0]?.id,
-      toastMessage: `New Sanitation Complaint Received: ${newId} (${newComplaint.category})`,
-      toastType: 'warning',
-      dedupeKey: `admin-new-${newId}`,
-    });
 
     return { success: true, complaint: newComplaint };
   };
@@ -1584,7 +2918,7 @@ export function AppProvider({ children }) {
     } else if (targetStatus === 'resolved') {
       pointsResult = awardGreenPointsOnce({
         userId: complaint.citizen_user_id || complaint.userId,
-        points: 10,
+        points: 15,
         reason: `Resolved Sanitation Complaint (${complaint.id})`,
         referenceId: `gp:complaint_resolved:${complaint.id}`,
         idempotencyKey: `gp:complaint_resolved:${complaint.id}`,
@@ -1608,7 +2942,7 @@ export function AppProvider({ children }) {
         ? `Cleaning work on ${complaint.id} is now in progress.`
         : targetStatus === 'resolved'
         ? `Sanitation issue ${complaint.id} has been cleaned and marked as resolved.${
-            pointsResult.awarded ? ' +10 Green Points credited.' : ''
+            pointsResult.awarded ? ' +15 Green Points credited.' : ''
           }`
         : targetStatus === 'reopened'
         ? `Complaint ${complaint.id} has been reopened for further attention.`
@@ -1684,7 +3018,7 @@ export function AppProvider({ children }) {
     const notifContent = buildStatusNotificationContent(complaint.id, targetStatus);
     const citizenOwnerId = complaint.citizen_user_id || complaint.userId;
 
-    createPersistentNotification({
+    const citizenNotif = createPersistentNotification({
       recipientUserId: citizenOwnerId,
       targetRole: 'citizen',
       title: notifContent.title,
@@ -1705,6 +3039,7 @@ export function AppProvider({ children }) {
       toastMessage: `${notifContent.title}: ${notifContent.message}`,
       toastType: targetStatus === 'rejected' ? 'error' : 'info',
       dedupeKey: `notif:status:${complaint.id}:${historyEntry.id}`,
+      notifObject: citizenNotif,
     });
 
     showToast(
@@ -1830,17 +3165,82 @@ export function AppProvider({ children }) {
     return { success: true };
   };
 
-  // Authority: Create & Assign Cleaning Task (Transitions complaint to worker_assigned)
+  // ==========================================================================
+  // PART 6 & MODULE 7.5: INSTANT WORKER TASK ASSIGNMENT, REASSIGNMENT & PROGRESS
+  // ==========================================================================
   const assignCleaningTask = async (payload) => {
     if (!currentUser || currentUser.role !== 'authority') {
       return { success: false, error: 'Unauthorized action.' };
     }
-    const { complaintId, assignedTeam, description, area, priority, targetDate } = payload;
+    const {
+      complaintId,
+      assignedWorkerId = null,
+      assignedTeam,
+      description,
+      area,
+      priority,
+      targetDate,
+      action = 'assign',
+    } = payload;
+
+    const existingTask = complaintId
+      ? tasks.find((t) => t.complaintId === complaintId && t.status !== 'Cancelled')
+      : null;
     const nextNum = 100 + tasks.length + 1;
-    const taskId = `TASK-2026-${nextNum}`;
+    const taskId = existingTask?.id || `TASK-2026-${nextNum}`;
     const nowIso = new Date().toISOString();
 
     const relatedComplaint = allComplaintsState.find((c) => c.id === complaintId);
+    const workerObj = assignedWorkerId
+      ? users.find((u) => u.id === assignedWorkerId)
+      : null;
+    const effectiveTeam =
+      assignedTeam || workerObj?.assignedTeam || relatedComplaint?.assignedTeam || 'Sanitation Squad';
+    const previousWorkerId =
+      relatedComplaint?.assigned_worker_id ||
+      relatedComplaint?.assignedWorkerId ||
+      existingTask?.assignedWorkerId ||
+      null;
+
+    if (isSupabaseConfigured && complaintId) {
+      // First ensure complaint is verified if still submitted/under_review so citizen gets +10 verification points
+      if (relatedComplaint) {
+        const currentSt = normalizeComplaintStatus(relatedComplaint.status);
+        if (currentSt === 'submitted' || currentSt === 'under_review') {
+          await updateComplaintStatus(complaintId, {
+            newStatus: 'verified',
+            remarks: `Verified prior to assigning task ${taskId}.`,
+            assignedTeam: effectiveTeam,
+            expectedOldStatus: currentSt,
+          });
+        }
+      }
+
+      const { data: rpcData, error: rpcError } = await supabase.rpc('admin_assign_worker_task', {
+        p_complaint_id: complaintId,
+        p_task_id: taskId,
+        p_worker_id: assignedWorkerId || null,
+        p_assigned_team: effectiveTeam,
+        p_priority: priority || relatedComplaint?.urgency || 'Medium',
+        p_target_date: targetDate || new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+        p_description:
+          description ||
+          `Field sanitation task for ${relatedComplaint?.title || complaintId}`,
+        p_action: action,
+      });
+
+      if (!rpcError && rpcData?.success) {
+        await fetchAuthorizedSupabaseData(currentUser);
+        showToast(
+          workerObj
+            ? `Task ${taskId} assigned to ${workerObj.fullName} (${workerObj.workerCode || effectiveTeam})!`
+            : `Cleaning Task ${taskId} assigned to ${effectiveTeam}.`,
+          'success'
+        );
+        return { success: true, task: { id: taskId, complaintId } };
+      }
+      // If RPC is not migrated yet on remote DB, fall back to standard status transition
+    }
 
     if (relatedComplaint) {
       let currentSt = normalizeComplaintStatus(relatedComplaint.status);
@@ -1848,7 +3248,7 @@ export function AppProvider({ children }) {
         const verifyRes = await updateComplaintStatus(complaintId, {
           newStatus: 'verified',
           remarks: `Verified prior to assigning task ${taskId}.`,
-          assignedTeam,
+          assignedTeam: effectiveTeam,
           expectedOldStatus: currentSt,
         });
         if (!verifyRes.success) {
@@ -1859,8 +3259,10 @@ export function AppProvider({ children }) {
       if (currentSt !== 'worker_assigned') {
         const assignRes = await updateComplaintStatus(complaintId, {
           newStatus: 'worker_assigned',
-          remarks: `Sanitation team (${assignedTeam}) assigned under task ${taskId}.`,
-          assignedTeam,
+          remarks: workerObj
+            ? `Sanitation worker ${workerObj.fullName} (${effectiveTeam}) assigned under task ${taskId}.`
+            : `Sanitation team (${effectiveTeam}) assigned under task ${taskId}.`,
+          assignedTeam: effectiveTeam,
           expectedOldStatus: currentSt,
         });
         if (!assignRes.success) {
@@ -1869,16 +3271,25 @@ export function AppProvider({ children }) {
       }
     }
 
+    const locationLabel =
+      area || relatedComplaint?.area || relatedComplaint?.locality || 'Service Area';
+    const urgencyLabel = priority || relatedComplaint?.urgency || 'Medium';
+
     const newTask = {
       id: taskId,
       complaintId: complaintId || '',
-      assignedTeam,
-      description,
+      assignedWorkerId: assignedWorkerId || null,
+      assigned_worker_id: assignedWorkerId || null,
+      assignedWorkerName: workerObj?.fullName || '',
+      assignedWorkerCode: workerObj?.workerCode || '',
+      assignedTeam: effectiveTeam,
+      description:
+        description || `Field sanitation cleaning task for ${relatedComplaint?.title || taskId}`,
       state_name: relatedComplaint?.state_name || '',
       district_name: relatedComplaint?.district_name || '',
       city_or_village: relatedComplaint?.village_name || '',
-      area: area || relatedComplaint?.area || 'Service Area',
-      priority: priority || relatedComplaint?.urgency || 'Medium',
+      area: locationLabel,
+      priority: urgencyLabel,
       assignedAt: nowIso,
       targetDate: targetDate || new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
       completedAt: null,
@@ -1889,14 +3300,360 @@ export function AppProvider({ children }) {
       updatedBy: currentUser.fullName,
     };
 
-    setTasks((prev) => [newTask, ...prev]);
-    showToast(`Cleaning Task ${taskId} assigned to ${assignedTeam}.`, 'success');
+    setTasks((prev) => {
+      const filtered = prev.filter((t) => t.id !== taskId);
+      return [newTask, ...filtered];
+    });
+
+    if (complaintId) {
+      setAllComplaintsState((prev) =>
+        prev.map((c) =>
+          c.id === complaintId
+            ? normalizeComplaintRecord({
+                ...c,
+                assignedTeam: effectiveTeam,
+                assigned_worker_id: assignedWorkerId || null,
+                assignedWorkerId: assignedWorkerId || null,
+                assigned_worker_name: workerObj?.fullName || '',
+                assignedWorkerName: workerObj?.fullName || '',
+                taskId,
+              })
+            : c
+        )
+      );
+    }
+
+    // If reassigned from a previous worker, notify the previous worker
+    if (previousWorkerId && previousWorkerId !== assignedWorkerId) {
+      const prevNotif = createPersistentNotification({
+        recipientUserId: previousWorkerId,
+        targetRole: 'worker',
+        title: `Task Reassigned (${complaintId || taskId})`,
+        message: `Task ${taskId} (${relatedComplaint?.category || 'Sanitation'} at ${locationLabel}) has been reassigned by the Administrator.`,
+        type: 'worker_assignment_changed',
+        relatedComplaintId: complaintId,
+        idempotencyKey: `notif:worker_reassigned_away:${taskId}:${previousWorkerId}:${Date.now()}`,
+        metadata: {
+          link: '/worker/tasks',
+          complaint_id: complaintId,
+          task_id: taskId,
+          category: relatedComplaint?.category,
+          urgency: urgencyLabel,
+          location: locationLabel,
+        },
+      });
+      broadcastRealtimeSync({
+        toastForUserId: previousWorkerId,
+        toastMessage: `${prevNotif.title}: ${prevNotif.message}`,
+        toastType: 'warning',
+        dedupeKey: prevNotif.idempotency_key,
+        notifObject: prevNotif,
+      });
+    }
+
+    // Send Instant Targeted Notification to Assigned Worker (Part 6)
+    if (assignedWorkerId && workerObj) {
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === assignedWorkerId
+            ? normalizeUserProfile({
+                ...u,
+                duty_status: u.dutyStatus === 'off_duty' ? 'off_duty' : 'working',
+                active_assignments_count: (u.activeAssignmentsCount || 0) + 1,
+              })
+            : u
+        )
+      );
+
+      const workerNotif = createPersistentNotification({
+        recipientUserId: assignedWorkerId,
+        targetRole: 'worker',
+        title: `New Cleaning Task Assigned (${complaintId || taskId})`,
+        message: `Complaint ${complaintId || taskId} • Category: ${
+          relatedComplaint?.category || 'Sanitation'
+        } • Urgency: ${urgencyLabel} • Location: ${locationLabel}. Tap to open task.`,
+        type: 'worker_assigned',
+        relatedComplaintId: complaintId,
+        idempotencyKey: `notif:worker_assigned:${taskId}:${assignedWorkerId}`,
+        metadata: {
+          link: '/worker/tasks',
+          complaint_id: complaintId,
+          task_id: taskId,
+          category: relatedComplaint?.category || 'Sanitation',
+          urgency: urgencyLabel,
+          location: locationLabel,
+          assigned_at: nowIso,
+        },
+      });
+
+      broadcastRealtimeSync({
+        toastForUserId: assignedWorkerId,
+        toastMessage: `${workerNotif.title}: ${workerNotif.message}`,
+        toastType: 'info',
+        dedupeKey: workerNotif.idempotency_key,
+        notifObject: workerNotif,
+      });
+    }
+
+    showToast(
+      workerObj
+        ? `Cleaning Task ${taskId} assigned to ${workerObj.fullName} (${workerObj.workerCode || effectiveTeam}).`
+        : `Cleaning Task ${taskId} assigned to ${effectiveTeam}.`,
+      'success'
+    );
     return { success: true, task: newTask };
+  };
+
+  // Authority: Cancel a Worker Assignment
+  const cancelCleaningTask = async (taskId) => {
+    if (!currentUser || currentUser.role !== 'authority') {
+      return { success: false, error: 'Unauthorized action.' };
+    }
+    const targetTask = tasks.find((t) => t.id === taskId);
+    if (!targetTask) return { success: false, error: 'Task not found.' };
+
+    if (isSupabaseConfigured && targetTask.complaintId) {
+      await supabase
+        .rpc('admin_assign_worker_task', {
+          p_complaint_id: targetTask.complaintId,
+          p_task_id: taskId,
+          p_action: 'cancel',
+        })
+        .catch(() => {});
+      await fetchAuthorizedSupabaseData(currentUser);
+      showToast(`Task ${taskId} assignment cancelled.`, 'info');
+      return { success: true };
+    }
+
+    const prevWorkerId = targetTask.assignedWorkerId || targetTask.assigned_worker_id;
+    setTasks((prev) =>
+      prev.map((t) => (t.id === taskId ? { ...t, status: 'Cancelled' } : t))
+    );
+
+    if (prevWorkerId) {
+      const cancelNotif = createPersistentNotification({
+        recipientUserId: prevWorkerId,
+        targetRole: 'worker',
+        title: `Task Assignment Cancelled (${targetTask.complaintId || taskId})`,
+        message: `Your assignment for ${targetTask.complaintId || taskId} at ${targetTask.area} has been cancelled by the Administrator.`,
+        type: 'worker_assignment_cancelled',
+        relatedComplaintId: targetTask.complaintId,
+        idempotencyKey: `notif:worker_cancel:${taskId}:${prevWorkerId}:${Date.now()}`,
+        metadata: {
+          link: '/worker/tasks',
+          complaint_id: targetTask.complaintId,
+          task_id: taskId,
+        },
+      });
+      broadcastRealtimeSync({
+        toastForUserId: prevWorkerId,
+        toastMessage: `${cancelNotif.title}: ${cancelNotif.message}`,
+        toastType: 'warning',
+        dedupeKey: cancelNotif.idempotency_key,
+        notifObject: cancelNotif,
+      });
+    }
+
+    showToast(`Task ${taskId} assignment cancelled.`, 'info');
+    return { success: true };
+  };
+
+  // Module 7.5: Worker Updates Task Progress, Uploads Before/After Photos & Marks Completed
+  const workerUpdateTaskProgress = async (
+    complaintId,
+    {
+      taskStatus, // 'Accepted', 'In Progress', 'Completed'
+      notes = '',
+      beforePhotoUrl = '',
+      beforePhotoBlob = null,
+      beforePhotoMeta = {},
+      afterPhotoUrl = '',
+      afterPhotoBlob = null,
+      afterPhotoMeta = {},
+    }
+  ) => {
+    if (!currentUser || currentUser.role !== 'worker') {
+      return {
+        success: false,
+        error: 'Unauthorized: Only an approved Sanitation Worker can update field tasks.',
+      };
+    }
+
+    const complaint = allComplaintsState.find((c) => c.id === complaintId);
+    if (!complaint) {
+      return { success: false, error: 'Assigned complaint not found.' };
+    }
+
+    if (taskStatus === 'Completed' && !notes.trim()) {
+      return {
+        success: false,
+        error: 'Please enter completion notes describing the cleaning work performed.',
+      };
+    }
+
+    let finalBeforeUrl = beforePhotoUrl || complaint.beforeWorkPhotoUrl || '';
+    let finalAfterUrl = afterPhotoUrl || complaint.afterWorkPhotoUrl || '';
+
+    if (beforePhotoBlob && isSupabaseConfigured) {
+      const up = await uploadEvidencePhoto({
+        photoBlob: beforePhotoBlob,
+        fallbackDataUrl: finalBeforeUrl,
+        userId: currentUser.id,
+        role: 'worker',
+        complaintId,
+        taskId: complaint.taskId,
+        captureSource: beforePhotoMeta.captureSource || 'live_camera_gps',
+        gpsLatitude: beforePhotoMeta.gpsLatitude,
+        gpsLongitude: beforePhotoMeta.gpsLongitude,
+        gpsAccuracyMeters: beforePhotoMeta.gpsAccuracyMeters,
+        capturedAt: beforePhotoMeta.capturedAt,
+      });
+      finalBeforeUrl = up.photoUrl;
+    }
+
+    if (afterPhotoBlob && isSupabaseConfigured) {
+      const up = await uploadEvidencePhoto({
+        photoBlob: afterPhotoBlob,
+        fallbackDataUrl: finalAfterUrl,
+        userId: currentUser.id,
+        role: 'worker',
+        complaintId,
+        taskId: complaint.taskId,
+        captureSource: afterPhotoMeta.captureSource || 'live_camera_gps',
+        gpsLatitude: afterPhotoMeta.gpsLatitude,
+        gpsLongitude: afterPhotoMeta.gpsLongitude,
+        gpsAccuracyMeters: afterPhotoMeta.gpsAccuracyMeters,
+        capturedAt: afterPhotoMeta.capturedAt,
+      });
+      finalAfterUrl = up.photoUrl;
+    }
+
+    if (isSupabaseConfigured) {
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('worker_update_task_progress', {
+        p_complaint_id: complaintId,
+        p_task_status: taskStatus,
+        p_notes: notes.trim() || null,
+        p_before_photo_url: finalBeforeUrl || null,
+        p_after_photo_url: finalAfterUrl || null,
+      });
+
+      if (rpcErr) {
+        return { success: false, error: rpcErr.message };
+      }
+
+      await fetchAuthorizedSupabaseData(currentUser);
+      showToast(
+        taskStatus === 'Accepted'
+          ? `Task for ${complaintId} acknowledged!`
+          : taskStatus === 'In Progress'
+          ? `Started cleaning work on ${complaintId}!`
+          : `Completed cleaning work on ${complaintId}!`,
+        'success'
+      );
+      return { success: true, result: rpcRes };
+    }
+
+    // Demo Mode Worker Task Update
+    const nowIso = new Date().toISOString();
+    const newComplaintStatus =
+      taskStatus === 'Accepted'
+        ? 'worker_assigned'
+        : taskStatus === 'In Progress'
+        ? 'in_progress'
+        : taskStatus === 'Completed'
+        ? 'resolved'
+        : complaint.status;
+
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.complaintId === complaintId || t.id === complaint.taskId
+          ? {
+              ...t,
+              status: taskStatus,
+              acceptedAt: taskStatus === 'Accepted' && !t.acceptedAt ? nowIso : t.acceptedAt,
+              startedAt: taskStatus === 'In Progress' && !t.startedAt ? nowIso : t.startedAt,
+              completedAt: taskStatus === 'Completed' ? nowIso : t.completedAt,
+              completionRemarks: notes.trim() || t.completionRemarks,
+              workerNotes: notes.trim() || t.workerNotes,
+              beforePhotoUrl: finalBeforeUrl || t.beforePhotoUrl,
+              afterPhotoUrl: finalAfterUrl || t.afterPhotoUrl,
+              updatedBy: `${currentUser.fullName} (${currentUser.workerCode || 'Worker'})`,
+            }
+          : t
+      )
+    );
+
+    if (newComplaintStatus !== normalizeComplaintStatus(complaint.status)) {
+      await updateComplaintStatus(complaintId, {
+        newStatus: newComplaintStatus,
+        remarks:
+          notes.trim() ||
+          (taskStatus === 'In Progress'
+            ? `Sanitation worker ${currentUser.fullName} started field cleaning work.`
+            : `Sanitation worker ${currentUser.fullName} completed cleaning work.`),
+        resolutionPhotoUrl: finalAfterUrl,
+      });
+    }
+
+    setAllComplaintsState((prev) =>
+      prev.map((c) =>
+        c.id === complaintId
+          ? normalizeComplaintRecord({
+              ...c,
+              beforeWorkPhotoUrl: finalBeforeUrl || c.beforeWorkPhotoUrl,
+              afterWorkPhotoUrl: finalAfterUrl || c.afterWorkPhotoUrl,
+              resolutionPhotoUrl: finalAfterUrl || c.resolutionPhotoUrl,
+            })
+          : c
+      )
+    );
+
+    // Notify Admins when worker starts or completes work
+    const adminUsers = users.filter((u) => u.role === 'authority');
+    for (const admin of adminUsers) {
+      const adminNotif = createPersistentNotification({
+        recipientUserId: admin.id,
+        targetRole: 'authority',
+        title:
+          taskStatus === 'Completed'
+            ? `Worker Completed Task (${complaintId})`
+            : taskStatus === 'In Progress'
+            ? `Worker Started Task (${complaintId})`
+            : `Worker Acknowledged Task (${complaintId})`,
+        message: `${currentUser.fullName} (${
+          currentUser.workerCode || 'Worker'
+        }) marked ${complaintId} as ${taskStatus}.`,
+        type: taskStatus === 'Completed' ? 'work_completed' : 'work_started',
+        relatedComplaintId: complaintId,
+        idempotencyKey: `notif:worker_prog:admin:${admin.id}:${complaintId}:${taskStatus}`,
+        metadata: {
+          link: `/authority/complaints/${complaintId}`,
+          complaint_id: complaintId,
+        },
+      });
+      broadcastRealtimeSync({
+        toastForUserId: admin.id,
+        toastMessage: `${adminNotif.title}: ${adminNotif.message}`,
+        toastType: 'info',
+        dedupeKey: adminNotif.idempotency_key,
+        notifObject: adminNotif,
+      });
+    }
+
+    showToast(
+      taskStatus === 'Accepted'
+        ? `Task for ${complaintId} acknowledged!`
+        : taskStatus === 'In Progress'
+        ? `Started cleaning work on ${complaintId}!`
+        : `Completed cleaning work on ${complaintId}!`,
+      'success'
+    );
+    return { success: true };
   };
 
   // Authority: Update Cleaning Task Status & Sync with Related Complaint
   const updateCleaningTask = async (taskId, { status, completionRemarks, afterPhotoUrl }) => {
-    if (!currentUser || currentUser.role !== 'authority') {
+    if (!currentUser || (currentUser.role !== 'authority' && currentUser.role !== 'worker')) {
       return { success: false, error: 'Unauthorized action.' };
     }
     const task = tasks.find((t) => t.id === taskId);
@@ -2335,7 +4092,8 @@ export function AppProvider({ children }) {
 
   const resetDemoData = () => {
     Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
-    setUsers(INITIAL_USERS);
+    setUsers(INITIAL_USERS.map(normalizeUserProfile));
+    setWorkerRegistrations(INITIAL_WORKER_REGISTRATIONS);
     setAllComplaintsState(INITIAL_COMPLAINTS.map(normalizeComplaintRecord));
     setComplaintHistory(buildInitialHistoryFromComplaints(INITIAL_COMPLAINTS));
     setTasks(INITIAL_TASKS);
@@ -2357,8 +4115,11 @@ export function AppProvider({ children }) {
         isSupabaseConfigured,
         authLoading,
         users,
+        workerRegistrations,
+        approvedWorkersWithAvailability,
         currentUser,
         complaints,
+        allComplaints: allComplaintsState,
         publicAggregateStats,
         getAuthorizedComplaintById,
         getComplaintHistoryForViewer,
@@ -2382,19 +4143,31 @@ export function AppProvider({ children }) {
         sanitationTips: SANITATION_TIPS,
         toast,
         showToast,
+        popupAlert,
+        dismissPopupAlert,
+        triggerMobilePopupAlert,
         isComplaintOverdue,
         login,
         quickDemoLogin,
         registerCitizen,
+        registerWorker,
+        adminCreateWorker,
+        reviewWorkerRegistration,
+        manageWorkerAccount,
+        sendWorkerPasswordReset,
+        toggleWorkerDutyStatus,
+        workerUpdateTaskProgress,
         requestPasswordReset,
         logout,
         updateProfile,
         submitComplaint,
+        uploadEvidencePhoto,
         updateComplaintLocationReview,
         resubmitRejectedComplaint,
         findSimilarComplaints,
         updateComplaintStatus,
         assignCleaningTask,
+        cancelCleaningTask,
         updateCleaningTask,
         awardGreenPointsOnce,
         saveSchedule,

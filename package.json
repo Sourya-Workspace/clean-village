@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "provision:admin": "node scripts/provision-admin.mjs"
+    "provision:admin": "node scripts/provision-admin.mjs",
+    "provision:worker": "node scripts/provision-worker.mjs"
   },
   "dependencies": {
     "firebase": "^10.13.1",

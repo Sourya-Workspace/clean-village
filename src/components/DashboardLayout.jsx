@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -19,6 +19,11 @@ import {
   Sprout,
   Wrench,
   MapPin,
+  Radio,
+  UserPlus,
+  HardHat,
+  Menu,
+  X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatLocationLabel } from '../services/geocoding';
@@ -35,8 +40,10 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
     setIsLocationModalOpen,
     clearSelectedLocation,
     isSupabaseConfigured,
+    workerRegistrationRequests,
   } = useApp();
   const navigate = useNavigate();
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const incomingPendingCount =
     role === 'authority'
@@ -44,6 +51,11 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
           const st = normalizeComplaintStatus(c.status);
           return st === 'submitted' || st === 'under_review' || st === 'reopened';
         }).length
+      : 0;
+
+  const pendingWorkerApprovals =
+    role === 'authority'
+      ? (workerRegistrationRequests || []).filter((r) => r.status === 'pending').length
       : 0;
 
   const citizenLinks = [
@@ -61,6 +73,8 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
   const authorityLinks = [
     { name: 'Authority Dashboard', path: '/authority/dashboard', icon: LayoutDashboard },
     { name: 'Incoming Complaints', path: '/authority/complaints', icon: ClipboardList, badge: incomingPendingCount },
+    { name: 'Worker Availability', path: '/authority/availability', icon: Radio },
+    { name: 'Worker Accounts & Approvals', path: '/authority/workers', icon: UserPlus, badge: pendingWorkerApprovals },
     { name: 'Cleaning Tasks', path: '/authority/tasks', icon: Wrench },
     { name: 'Collection Management', path: '/authority/schedules', icon: Truck },
     { name: 'Cleanliness Monitoring', path: '/authority/monitoring', icon: Activity },
@@ -70,15 +84,49 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
     { name: 'Notifications', path: '/authority/notifications', icon: Bell },
   ];
 
-  const links = role === 'authority' ? authorityLinks : citizenLinks;
+  const workerLinks = [
+    { name: 'Worker Dashboard', path: '/worker/dashboard', icon: LayoutDashboard },
+    { name: 'Assigned Tasks & Photos', path: '/worker/tasks', icon: Wrench },
+    { name: 'Task Notifications', path: '/worker/notifications', icon: Bell },
+    { name: 'Collection Schedule', path: '/schedule', icon: Truck },
+    { name: 'Worker Profile & Alerts', path: '/worker/profile', icon: User },
+  ];
+
+  const links =
+    role === 'authority'
+      ? authorityLinks
+      : role === 'worker'
+      ? workerLinks
+      : citizenLinks;
 
   const unreadCount = unreadNotificationCount;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
+      {/* Mobile Sidebar Drawer Toggle Button (< 1024px) */}
+      <div className="lg:hidden mb-3 flex items-center justify-between bg-white rounded-2xl border border-emerald-100 px-3.5 py-2.5 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setMobileSidebarOpen((prev) => !prev)}
+          className="inline-flex items-center gap-2 text-xs font-extrabold text-forest-900"
+        >
+          {mobileSidebarOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          <span>
+            {mobileSidebarOpen ? 'Hide Portal Menu' : 'Open Portal Navigation Menu'}
+          </span>
+        </button>
+        <span className="text-[11px] font-bold text-emerald-700">
+          {role === 'authority'
+            ? 'Authority Console'
+            : role === 'worker'
+            ? 'Worker Portal'
+            : 'Citizen Portal'}
+        </span>
+      </div>
+
       <div className="flex flex-col lg:flex-row gap-6">
-        {/* Desktop Sidebar */}
-        <aside className="lg:w-64 shrink-0">
+        {/* Desktop Sidebar + Collapsible Mobile Sidebar */}
+        <aside className={`${mobileSidebarOpen ? 'block' : 'hidden'} lg:block lg:w-64 shrink-0`}>
           <div className="bg-white rounded-2xl border border-emerald-100 shadow-sm overflow-hidden sticky top-20">
             {/* User Summary Banner */}
             <div className="village-canopy-bg p-4 text-white">
@@ -89,7 +137,7 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
                 <div className="min-w-0">
                   <p className="text-sm font-bold truncate">{currentUser?.fullName || 'Guest User'}</p>
                   <p className="text-[11px] text-emerald-200 truncate">
-                    {currentUser?.village || 'India Community Member'}
+                    {currentUser?.working_area || currentUser?.village || 'India Community Member'}
                   </p>
                 </div>
               </div>
@@ -108,6 +156,23 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
                 <div className="mt-3 pt-3 border-t border-emerald-700/60 flex items-center gap-1.5 text-xs text-amber-300 font-semibold">
                   <ShieldCheck className="w-4 h-4" />
                   <span>Authorized Sanitation Admin</span>
+                </div>
+              )}
+              {role === 'worker' && (
+                <div className="mt-3 pt-3 border-t border-emerald-700/60 flex items-center justify-between text-xs text-emerald-200 font-semibold">
+                  <span className="flex items-center gap-1.5">
+                    <HardHat className="w-4 h-4 text-amber-300" />
+                    <span>{currentUser?.worker_code || 'Sanitation Worker'}</span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                      currentUser?.duty_status === 'on_duty'
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {currentUser?.duty_status === 'on_duty' ? 'ON DUTY' : 'OFF DUTY'}
+                  </span>
                 </div>
               )}
             </div>
@@ -145,11 +210,13 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
             <nav className="p-2.5 space-y-1">
               {links.map((item) => {
                 const Icon = item.icon;
-                const isNotif = item.name === 'Notifications';
+                const isNotif =
+                  item.name === 'Notifications' || item.name === 'Task Notifications';
                 return (
                   <NavLink
                     key={item.path}
                     to={item.path}
+                    onClick={() => setMobileSidebarOpen(false)}
                     className={({ isActive }) =>
                       `flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition ${
                         isActive
@@ -180,6 +247,7 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
                 type="button"
                 onClick={() => {
                   logout();
+                  setMobileSidebarOpen(false);
                   navigate('/');
                 }}
                 className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition mt-2"
@@ -195,17 +263,21 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
         <main className="flex-1 min-w-0 space-y-6">
           {/* Page Header Banner */}
           {title && (
-            <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="bg-white rounded-2xl border border-emerald-100 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-forest-800">
-                    {role === 'authority' ? 'Sanitation Authority Console' : 'Citizen Sanitation Portal'}
+                    {role === 'authority'
+                      ? 'Sanitation Authority Console'
+                      : role === 'worker'
+                      ? 'Sanitation Field Worker Portal'
+                      : 'Citizen Sanitation Portal'}
                   </span>
                   <span className="text-[11px] text-slate-500">
                     • {isSupabaseConfigured ? 'Connected to Supabase' : 'Local Demo Mode (Configure .env for Supabase)'}
                   </span>
                 </div>
-                <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{title}</h1>
+                <h1 className="text-lg sm:text-2xl font-extrabold text-slate-900 mt-1">{title}</h1>
                 {subtitle && <p className="text-xs sm:text-sm text-slate-600 mt-0.5">{subtitle}</p>}
               </div>
               <div className="flex items-center gap-2 flex-wrap">

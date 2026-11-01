@@ -35,6 +35,8 @@ import {
 } from '../components/NotificationBellPanel';
 import VillageMap from '../components/VillageMap';
 import IndiaLocationSelector from '../components/IndiaLocationSelector';
+import LiveCameraGeotagCapture from '../components/LiveCameraGeotagCapture';
+import PushNotificationSettingsCard from '../components/PushNotificationSettingsCard';
 import { COMPLAINT_CATEGORIES } from '../data/seedData';
 import { isValidCoordinatePair } from '../services/geocoding';
 
@@ -434,8 +436,7 @@ export function SubmitComplaintPage() {
   }));
 
   const [landmark, setLandmark] = useState('');
-  const [photoPreview, setPhotoPreview] = useState('');
-  const [photoError, setPhotoError] = useState('');
+  const [photoPayload, setPhotoPayload] = useState(null);
   const [formError, setFormError] = useState('');
   const [submittedRecord, setSubmittedRecord] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -475,35 +476,33 @@ export function SubmitComplaintPage() {
     );
   }
 
-  const nextIdPreview = `CV-2026-${String(complaints.length + 1).padStart(4, '0')}`;
   const similarExisting = findSimilarComplaints(
     issueLocation.locality || issueLocation.cityOrVillage,
     category
   );
 
-  const handlePhotoUpload = (e) => {
-    setPhotoError('');
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (!validTypes.includes(file.type)) {
-      setPhotoError('Only JPEG, PNG, and WebP images are permitted.');
-      return;
+  const handlePhotoSelect = (payload) => {
+    setPhotoPayload(payload);
+    if (
+      payload &&
+      payload.gpsLatitude !== null &&
+      payload.gpsLongitude !== null &&
+      isValidCoordinatePair(payload.gpsLatitude, payload.gpsLongitude)
+    ) {
+      setIssueLocation((prev) => ({
+        ...prev,
+        lat: prev.lat ?? payload.gpsLatitude,
+        lng: prev.lng ?? payload.gpsLongitude,
+        locationCaptureMethod:
+          payload.captureSource === 'live_camera_gps'
+            ? 'live_camera_gps'
+            : prev.locationCaptureMethod,
+        locationConfirmationStatus:
+          payload.captureSource === 'live_camera_gps'
+            ? `Confirmed via Live Camera GPS (±${payload.gpsAccuracyMeters || 15}m)`
+            : prev.locationConfirmationStatus,
+      }));
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setPhotoError('Image file size must be under 5 MB.');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhotoPreview(reader.result);
-    };
-    reader.onerror = () => {
-      setPhotoError('Failed to read image file. Please try another photo.');
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSubmit = async (e) => {
@@ -525,7 +524,9 @@ export function SubmitComplaintPage() {
       return;
     }
 
-    const hasValidCoords = isValidCoordinatePair(issueLocation.lat, issueLocation.lng);
+    const effectiveLat = issueLocation.lat ?? photoPayload?.gpsLatitude ?? null;
+    const effectiveLng = issueLocation.lng ?? photoPayload?.gpsLongitude ?? null;
+    const hasValidCoords = isValidCoordinatePair(effectiveLat, effectiveLng);
 
     setSubmitting(true);
     try {
@@ -539,12 +540,20 @@ export function SubmitComplaintPage() {
         village_name: issueLocation.cityOrVillage,
         locality: issueLocation.locality,
         landmark: landmark || issueLocation.landmark,
-        reported_latitude: hasValidCoords ? Number(issueLocation.lat) : null,
-        reported_longitude: hasValidCoords ? Number(issueLocation.lng) : null,
+        reported_latitude: hasValidCoords ? Number(effectiveLat) : null,
+        reported_longitude: hasValidCoords ? Number(effectiveLng) : null,
         location_capture_method: issueLocation.locationCaptureMethod,
         location_confirmation_status: issueLocation.locationConfirmationStatus,
         urgency,
-        photoUrl: photoPreview,
+        photoUrl: photoPayload?.photoUrl || '',
+        photoBlob: photoPayload?.photoBlob || null,
+        photo_capture_source:
+          photoPayload?.captureSource || (photoPayload?.photoUrl ? 'gallery_upload' : 'none'),
+        photo_gps_latitude: photoPayload?.gpsLatitude ?? (hasValidCoords ? Number(effectiveLat) : null),
+        photo_gps_longitude:
+          photoPayload?.gpsLongitude ?? (hasValidCoords ? Number(effectiveLng) : null),
+        photo_gps_accuracy_meters: photoPayload?.gpsAccuracyMeters ?? null,
+        photo_captured_at: photoPayload?.capturedAt || null,
       });
 
       if (!res.success) {
@@ -600,7 +609,17 @@ export function SubmitComplaintPage() {
             <div>
               <strong>Photograph:</strong>{' '}
               {submittedRecord.photoUrl
-                ? 'Attached and stored with complaint'
+                ? `Attached (${
+                    submittedRecord.photo_capture_source === 'live_camera_gps'
+                      ? `Live Camera + Verified GPS${
+                          submittedRecord.photo_gps_accuracy_meters
+                            ? ` ±${submittedRecord.photo_gps_accuracy_meters}m`
+                            : ''
+                        }`
+                      : submittedRecord.photo_capture_source === 'live_camera_no_gps'
+                      ? 'Live Camera (No GPS)'
+                      : 'Gallery Upload'
+                  })`
                 : 'No photograph was attached to this complaint.'}
             </div>
             <div>
@@ -620,7 +639,7 @@ export function SubmitComplaintPage() {
                 setSubmittedRecord(null);
                 setTitle('');
                 setDescription('');
-                setPhotoPreview('');
+                setPhotoPayload(null);
               }}
               className="px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-100 text-forest-900"
             >
@@ -781,47 +800,29 @@ export function SubmitComplaintPage() {
           />
         </div>
 
-        {/* Photographic Evidence Upload */}
-        <div className="bg-white rounded-2xl border border-emerald-100 p-6 shadow-sm space-y-3">
-          <label className="block text-xs font-bold text-slate-700">
-            Upload Photographic Evidence (JPEG, PNG, WebP • Max 5 MB)
-          </label>
-          <div className="border-2 border-dashed border-emerald-300 rounded-2xl p-4 bg-emerald-50/40 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-forest-800 flex items-center justify-center shrink-0">
-                <Upload className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-slate-800">
-                  Attach actual photograph of the reported sanitation issue
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  Uploaded photographs are transmitted to the Administrator Incoming Complaints console. If no image is attached, the complaint will state &quot;No photograph was attached to this complaint.&quot;
-                </p>
-              </div>
-            </div>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={handlePhotoUpload}
-              className="text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-forest-800 file:text-white"
-            />
-          </div>
-          {photoError && <p className="text-xs text-red-600 font-medium">{photoError}</p>}
-          {photoPreview && (
-            <div className="mt-2">
-              <p className="text-xs font-semibold text-emerald-800 mb-1">
-                Attached Photograph Preview:
-              </p>
-              <img
-                src={photoPreview}
-                alt="Complaint preview"
-                className="h-44 rounded-xl border border-emerald-200 object-cover"
-              />
-            </div>
-          )}
+        {/* Photographic Evidence Upload (Live Camera + GPS Geotagging or Gallery Upload) */}
+        <div className="bg-white rounded-2xl border border-emerald-100 p-6 shadow-sm space-y-4">
+          <LiveCameraGeotagCapture
+            label="Photographic Evidence (Take Live Photo with GPS Geotag or Upload from Gallery)"
+            value={photoPayload}
+            onChange={handlePhotoSelect}
+            onGpsCaptured={(gps) => {
+              if (gps && isValidCoordinatePair(gps.lat, gps.lng)) {
+                setIssueLocation((prev) => ({
+                  ...prev,
+                  lat: prev.lat ?? gps.lat,
+                  lng: prev.lng ?? gps.lng,
+                  locationCaptureMethod: 'live_camera_gps',
+                  locationConfirmationStatus: `Confirmed via Live Camera GPS (±${
+                    gps.accuracy || 15
+                  }m)`,
+                  isConfirmed: true,
+                }));
+              }
+            }}
+          />
 
-          <div className="pt-3 flex items-center justify-between border-t border-slate-100">
+          <div className="pt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-100">
             <div className="text-xs text-slate-600">
               <strong>Confirmation Status:</strong>{' '}
               <span className="font-semibold text-forest-900">
@@ -1131,7 +1132,28 @@ export function CitizenComplaintDetailPage() {
               <div className="sm:col-span-2">
                 <strong>Assigned Sanitation Team:</strong>{' '}
                 {complaint.assignedTeam || 'Pending Worker Assignment'}
+                {complaint.assigned_worker_name && (
+                  <span className="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-forest-900 font-bold">
+                    Worker: {complaint.assigned_worker_name}
+                  </span>
+                )}
               </div>
+              {complaint.photo_capture_source && complaint.photo_capture_source !== 'none' && (
+                <div className="sm:col-span-2">
+                  <strong>Photo Evidence Source:</strong>{' '}
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-forest-900 font-bold">
+                    {complaint.photo_capture_source === 'live_camera_gps'
+                      ? `Live Camera + Verified GPS${
+                          complaint.photo_gps_accuracy_meters
+                            ? ` (±${complaint.photo_gps_accuracy_meters}m)`
+                            : ''
+                        }`
+                      : complaint.photo_capture_source === 'live_camera_no_gps'
+                      ? 'Live Camera (No GPS)'
+                      : 'Gallery Upload'}
+                  </span>
+                </div>
+              )}
             </div>
 
             {complaint.authorityRemarks && (
@@ -1792,87 +1814,93 @@ export function CitizenProfilePage() {
       title="My Citizen Profile & Preferred Locality"
       subtitle="Manage your contact details, preferred village/city, and privacy settings."
     >
-      <form
-        onSubmit={handleSave}
-        className="bg-white rounded-2xl border border-emerald-100 p-6 shadow-sm space-y-4 max-w-2xl"
-      >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
-            <input
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-            />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <form
+          onSubmit={handleSave}
+          className="lg:col-span-7 bg-white rounded-2xl border border-emerald-100 p-6 shadow-sm space-y-4"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Mobile Number
+              </label>
+              <input
+                type="tel"
+                value={mobile}
+                onChange={(e) => setMobile(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Mobile Number
-            </label>
-            <input
-              type="tel"
-              value={mobile}
-              onChange={(e) => setMobile(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-            />
-          </div>
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Preferred Locality / Street Address
-            </label>
-            <input
-              type="text"
-              value={householdArea}
-              onChange={(e) => setHouseholdArea(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Preferred Locality / Street Address
+              </label>
+              <input
+                type="text"
+                value={householdArea}
+                onChange={(e) => setHouseholdArea(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Village, Town, or City &amp; State
+              </label>
+              <input
+                type="text"
+                value={village}
+                onChange={(e) => setVillage(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Village, Town, or City &amp; State
-            </label>
+
+          <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer pt-2">
             <input
-              type="text"
-              value={village}
-              onChange={(e) => setVillage(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              type="checkbox"
+              checked={optInLeaderboard}
+              onChange={(e) => setOptInLeaderboard(e.target.checked)}
+              className="rounded text-forest-800"
             />
+            <span>Display my name and Green Points on the public Community Leaderboard</span>
+          </label>
+
+          <div className="pt-3 flex items-center justify-between">
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl text-xs font-bold bg-forest-800 text-white"
+            >
+              Save Profile Changes
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                logout();
+                navigate('/');
+              }}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-red-50 text-red-700"
+            >
+              Log Out
+            </button>
           </div>
-        </div>
+        </form>
 
-        <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer pt-2">
-          <input
-            type="checkbox"
-            checked={optInLeaderboard}
-            onChange={(e) => setOptInLeaderboard(e.target.checked)}
-            className="rounded text-forest-800"
-          />
-          <span>Display my name and Green Points on the public Community Leaderboard</span>
-        </label>
-
-        <div className="pt-3 flex items-center justify-between">
-          <button
-            type="submit"
-            className="px-5 py-2.5 rounded-xl text-xs font-bold bg-forest-800 text-white"
-          >
-            Save Profile Changes
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              logout();
-              navigate('/');
-            }}
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-red-50 text-red-700"
-          >
-            Log Out
-          </button>
+        <div className="lg:col-span-5">
+          <PushNotificationSettingsCard />
         </div>
-      </form>
+      </div>
     </DashboardLayout>
   );
 }

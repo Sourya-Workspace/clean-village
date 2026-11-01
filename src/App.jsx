@@ -38,10 +38,29 @@ import {
   ReportsAnalyticsPage,
   UserManagementPage,
   AuthorityNotificationsPage,
+  WorkerAvailabilityPage,
+  WorkerManagementPage,
 } from './pages/AuthorityPages';
+import {
+  WorkerDashboardPage,
+  WorkerTasksPage,
+  WorkerNotificationsPage,
+  WorkerProfilePage,
+} from './pages/WorkerPages';
+import MobilePushPopupBanner from './components/MobilePushPopupBanner';
 
 function ProtectedRoute({ children, requiredRole }) {
-  const { currentUser, quickDemoLogin } = useApp();
+  const { currentUser, quickDemoLogin, authLoading, isSupabaseConfigured } = useApp();
+
+  if (authLoading) {
+    return (
+      <div className="max-w-lg mx-auto px-4 py-16">
+        <div className="bg-white rounded-3xl border border-emerald-100 p-8 shadow-sm text-center space-y-3">
+          <p className="text-sm font-bold text-forest-900">Verifying authentication session...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return (
@@ -52,29 +71,37 @@ function ProtectedRoute({ children, requiredRole }) {
           </div>
           <h2 className="text-xl font-extrabold text-slate-900">Authentication Required</h2>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Please sign in to access this {requiredRole === 'authority' ? 'Village Authority' : 'Citizen'} module, or use a one-click Evaluator Demo Account below:
+            {isSupabaseConfigured
+              ? `Please sign in with your verified ${
+                  requiredRole === 'authority' ? 'Administrator' : 'Citizen'
+                } account to access this module.`
+              : `Please sign in to access this ${
+                  requiredRole === 'authority' ? 'Village Authority' : 'Citizen'
+                } module, or use a one-click Evaluator Demo Account below:`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => quickDemoLogin(requiredRole || 'citizen')}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
-            >
-              {requiredRole === 'authority' ? (
-                <>
-                  <Shield className="w-4 h-4 text-amber-300" />
-                  Continue as Demo Authority
-                </>
-              ) : (
-                <>
-                  <UserCheck className="w-4 h-4 text-emerald-300" />
-                  Continue as Demo Citizen
-                </>
-              )}
-            </button>
+            {!isSupabaseConfigured && (
+              <button
+                type="button"
+                onClick={() => quickDemoLogin(requiredRole || 'citizen')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
+              >
+                {requiredRole === 'authority' ? (
+                  <>
+                    <Shield className="w-4 h-4 text-amber-300" />
+                    Continue as Demo Authority
+                  </>
+                ) : (
+                  <>
+                    <UserCheck className="w-4 h-4 text-emerald-300" />
+                    Continue as Demo Citizen
+                  </>
+                )}
+              </button>
+            )}
             <Link
               to="/login"
-              className="px-4 py-2.5 rounded-xl text-xs font-bold border border-emerald-300 text-forest-900"
+              className="px-4 py-2.5 rounded-xl text-xs font-bold bg-forest-800 text-white"
             >
               Go to Login Page
             </Link>
@@ -85,23 +112,39 @@ function ProtectedRoute({ children, requiredRole }) {
   }
 
   if (requiredRole && currentUser.role !== requiredRole) {
-    return (
-      <div className="max-w-lg mx-auto px-4 py-16">
-        <div className="bg-white rounded-3xl border border-amber-200 p-8 shadow-sm text-center space-y-4">
-          <h2 className="text-xl font-extrabold text-slate-900">Role Permission Notice</h2>
-          <p className="text-xs text-slate-600">
-            You are currently logged in as <strong>{currentUser.fullName}</strong> ({currentUser.role}). This page requires <strong>{requiredRole}</strong> permissions.
-          </p>
-          <button
-            type="button"
-            onClick={() => quickDemoLogin(requiredRole)}
-            className="px-5 py-2.5 rounded-xl text-xs font-bold bg-amber-500 text-slate-950"
-          >
-            Switch to Demo {requiredRole === 'authority' ? 'Authority' : 'Citizen'} Account
-          </button>
+    // Allow pending/rejected/deactivated workers to reach /worker/* so WorkerApprovalGate can display the official status screen
+    const isWorkerApplicant =
+      requiredRole === 'worker' &&
+      ['pending', 'rejected', 'deactivated'].includes(currentUser.worker_approval_status);
+
+    if (!isWorkerApplicant) {
+      return (
+        <div className="max-w-lg mx-auto px-4 py-16">
+          <div className="bg-white rounded-3xl border border-amber-200 p-8 shadow-sm text-center space-y-4">
+            <h2 className="text-xl font-extrabold text-slate-900">Role Permission Notice</h2>
+            <p className="text-xs text-slate-600">
+              You are currently logged in as <strong>{currentUser.fullName}</strong> (
+              {currentUser.role}). This page requires <strong>{requiredRole}</strong> permissions.
+            </p>
+            {!isSupabaseConfigured && (
+              <button
+                type="button"
+                onClick={() => quickDemoLogin(requiredRole)}
+                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-amber-500 text-slate-950"
+              >
+                Switch to Demo{' '}
+                {requiredRole === 'authority'
+                  ? 'Authority'
+                  : requiredRole === 'worker'
+                  ? 'Worker'
+                  : 'Citizen'}{' '}
+                Account
+              </button>
+            )}
+          </div>
         </div>
-      </div>
-    );
+      );
+    }
   }
 
   return children;
@@ -285,14 +328,65 @@ export default function App() {
                   </ProtectedRoute>
                 }
               />
+              <Route
+                path="/authority/availability"
+                element={
+                  <ProtectedRoute requiredRole="authority">
+                    <WorkerAvailabilityPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/authority/workers"
+                element={
+                  <ProtectedRoute requiredRole="authority">
+                    <WorkerManagementPage />
+                  </ProtectedRoute>
+                }
+              />
 
-              {/* Additional Pages (29-31) */}
+              {/* Sanitation Worker Pages (Module 7.4 & 7.5) */}
+              <Route
+                path="/worker/dashboard"
+                element={
+                  <ProtectedRoute requiredRole="worker">
+                    <WorkerDashboardPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/worker/tasks"
+                element={
+                  <ProtectedRoute requiredRole="worker">
+                    <WorkerTasksPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/worker/notifications"
+                element={
+                  <ProtectedRoute requiredRole="worker">
+                    <WorkerNotificationsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/worker/profile"
+                element={
+                  <ProtectedRoute requiredRole="worker">
+                    <WorkerProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Additional Pages */}
               <Route path="/privacy" element={<PrivacyPolicyPage />} />
               <Route path="/help" element={<HelpFaqPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </div>
           <Footer />
+          <MobilePushPopupBanner />
           <ToastBanner />
         </div>
       </Router>

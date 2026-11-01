@@ -18,8 +18,20 @@ export function getNotificationCategoryLabel(type) {
   const map = {
     complaint_submitted: 'Complaint Submitted',
     complaint_status: 'Status Update',
+    complaint_verified: 'Verified',
+    worker_assigned: 'Worker Assigned',
+    work_started: 'Work Started',
+    complaint_resolved: 'Resolved',
     green_points: 'Green Points',
     admin_new_complaint: 'Incoming Complaint',
+    new_complaint: 'Incoming Complaint',
+    task_assigned: 'New Worker Task',
+    task_reassigned: 'Task Reassigned',
+    task_cancelled: 'Task Cancelled',
+    task_updated: 'Task Updated',
+    worker_registration_pending: 'Worker Registration',
+    worker_approved: 'Worker Approved',
+    worker_rejected: 'Worker Rejected',
     location_review: 'Location Review',
     reward: 'Green Rewards',
     info: 'Update',
@@ -34,10 +46,23 @@ export function getNotificationCategoryBadgeClass(type) {
   if (type === 'green_points' || type === 'reward') {
     return 'bg-amber-100 text-amber-900 border-amber-300';
   }
-  if (type === 'admin_new_complaint' || type === 'warning') {
+  if (
+    type === 'task_assigned' ||
+    type === 'task_reassigned' ||
+    type === 'worker_assigned' ||
+    type === 'work_started'
+  ) {
+    return 'bg-indigo-100 text-indigo-900 border-indigo-300';
+  }
+  if (
+    type === 'admin_new_complaint' ||
+    type === 'new_complaint' ||
+    type === 'worker_registration_pending' ||
+    type === 'warning'
+  ) {
     return 'bg-orange-100 text-orange-900 border-orange-300';
   }
-  if (type === 'error') {
+  if (type === 'error' || type === 'task_cancelled' || type === 'worker_rejected') {
     return 'bg-red-100 text-red-900 border-red-300';
   }
   return 'bg-emerald-100 text-forest-900 border-emerald-300';
@@ -72,11 +97,26 @@ export default function NotificationBellPanel() {
   if (!currentUser) return null;
 
   const allNotificationsPath =
-    currentUser.role === 'authority' ? '/authority/notifications' : '/citizen/notifications';
+    currentUser.role === 'authority'
+      ? '/authority/notifications'
+      : currentUser.role === 'worker'
+      ? '/worker/notifications'
+      : '/citizen/notifications';
 
   const getTargetLink = (notif) => {
+    if (notif.metadata?.link) return notif.metadata.link;
+    if (notif.link) return notif.link;
     if (notif.type === 'green_points' || notif.type === 'reward') {
       return '/citizen/rewards';
+    }
+    if (notif.type === 'worker_registration_pending' && currentUser.role === 'authority') {
+      return '/authority/workers';
+    }
+    if (
+      currentUser.role === 'worker' &&
+      ['task_assigned', 'task_reassigned', 'task_updated', 'task_cancelled'].includes(notif.type)
+    ) {
+      return '/worker/tasks';
     }
     const complaintId =
       notif.related_complaint_id ||
@@ -84,12 +124,10 @@ export default function NotificationBellPanel() {
       notif.metadata?.complaint_id ||
       null;
     if (complaintId) {
-      return currentUser.role === 'authority'
-        ? `/authority/complaints/${complaintId}`
-        : `/citizen/complaints/${complaintId}`;
+      if (currentUser.role === 'authority') return `/authority/complaints/${complaintId}`;
+      if (currentUser.role === 'worker') return '/worker/tasks';
+      return `/citizen/complaints/${complaintId}`;
     }
-    if (notif.metadata?.link) return notif.metadata.link;
-    if (notif.link) return notif.link;
     return allNotificationsPath;
   };
 

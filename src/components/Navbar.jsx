@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Leaf,
@@ -7,6 +7,8 @@ import {
   AlertCircle,
   UserCheck,
   Shield,
+  HardHat,
+  Download,
   LogOut,
   Bell,
   Trees,
@@ -28,7 +30,47 @@ export default function Navbar() {
     setIsLocationModalOpen,
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+  const [showIosInstallGuide, setShowIosInstallGuide] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+  }, []);
+
+  const isIosSafari =
+    typeof navigator !== 'undefined' &&
+    /iphone|ipad|ipod/i.test(navigator.userAgent) &&
+    !window.matchMedia('(display-mode: standalone)').matches;
+
+  const handleInstallClick = async () => {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      setDeferredInstallPrompt(null);
+    } else if (isIosSafari) {
+      setShowIosInstallGuide(true);
+    }
+  };
+
+  const getDashboardPath = () => {
+    if (!currentUser) return '/login';
+    if (currentUser.role === 'authority') return '/authority/dashboard';
+    if (
+      currentUser.role === 'worker' ||
+      currentUser.worker_approval_status === 'pending' ||
+      currentUser.worker_approval_status === 'rejected' ||
+      currentUser.worker_approval_status === 'deactivated'
+    ) {
+      return '/worker/dashboard';
+    }
+    return '/citizen/dashboard';
+  };
 
   const navItems = [
     { name: 'Home', path: '/' },
@@ -102,19 +144,39 @@ export default function Navbar() {
                   </span>
                 </button>
 
+                {(deferredInstallPrompt || isIosSafari) && (
+                  <button
+                    type="button"
+                    onClick={handleInstallClick}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 transition"
+                    title="Install CleanVillage App"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Install App</span>
+                  </button>
+                )}
+
                 {currentUser ? (
                   <div className="flex items-center gap-2">
                     <NotificationBellPanel />
                     <Link
-                      to={currentUser.role === 'authority' ? '/authority/dashboard' : '/citizen/dashboard'}
+                      to={getDashboardPath()}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-forest-800 hover:bg-forest-900 text-white transition"
                     >
                       {currentUser.role === 'authority' ? (
                         <Shield className="w-3.5 h-3.5 text-amber-300" />
+                      ) : currentUser.role === 'worker' ||
+                        currentUser.worker_approval_status === 'pending' ? (
+                        <HardHat className="w-3.5 h-3.5 text-amber-300" />
                       ) : (
                         <UserCheck className="w-3.5 h-3.5 text-emerald-300" />
                       )}
-                      {currentUser.role === 'authority' ? 'Authority Portal' : 'Profile / Dashboard'}
+                      {currentUser.role === 'authority'
+                        ? 'Authority Portal'
+                        : currentUser.role === 'worker' ||
+                          currentUser.worker_approval_status === 'pending'
+                        ? 'Worker Portal'
+                        : 'Profile / Dashboard'}
                     </Link>
                     <button
                       type="button"
@@ -184,14 +246,34 @@ export default function Navbar() {
               </div>
 
               <div className="pt-2 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2">
+                {(deferredInstallPrompt || isIosSafari) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      handleInstallClick();
+                    }}
+                    className="w-full py-2 rounded-xl text-xs font-bold bg-amber-100 text-amber-950 border border-amber-300 flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Install CleanVillage App to Home Screen</span>
+                  </button>
+                )}
                 {currentUser ? (
                   <>
                     <Link
-                      to={currentUser.role === 'authority' ? '/authority/dashboard' : '/citizen/dashboard'}
+                      to={getDashboardPath()}
                       onClick={() => setMobileOpen(false)}
                       className="flex-1 text-center py-2 rounded-xl text-xs font-semibold bg-forest-800 text-white"
                     >
-                      Go to {currentUser.role === 'authority' ? 'Authority' : 'Citizen'} Dashboard
+                      Go to{' '}
+                      {currentUser.role === 'authority'
+                        ? 'Authority'
+                        : currentUser.role === 'worker' ||
+                          currentUser.worker_approval_status === 'pending'
+                        ? 'Worker'
+                        : 'Citizen'}{' '}
+                      Dashboard
                     </Link>
                     <button
                       type="button"
@@ -247,6 +329,41 @@ export default function Navbar() {
               }}
               onCancel={() => setIsLocationModalOpen(false)}
             />
+          </div>
+        </div>
+      )}
+      {/* iOS Safari Add to Home Screen Instructions Modal */}
+      {showIosInstallGuide && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-3 text-xs text-slate-700">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                Install CleanVillage on iPhone / iPad
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowIosInstallGuide(false)}
+                className="p-1 rounded-lg bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p>
+              1. Tap the <strong>Share</strong> button at the bottom of Safari.
+            </p>
+            <p>
+              2. Scroll down and tap <strong>&quot;Add to Home Screen&quot;</strong>.
+            </p>
+            <p>
+              3. Open CleanVillage from your Home Screen to enable standalone full-screen mode and mobile push notifications.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowIosInstallGuide(false)}
+              className="w-full py-2 rounded-xl font-bold bg-forest-800 text-white"
+            >
+              Got It
+            </button>
           </div>
         </div>
       )}

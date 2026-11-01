@@ -19,6 +19,13 @@ import {
   Wrench,
   RotateCcw,
   UserCheck,
+  UserPlus,
+  Users,
+  Radio,
+  Briefcase,
+  KeyRound,
+  CheckCircle2,
+  XCircle,
   X,
 } from 'lucide-react';
 import {
@@ -50,6 +57,7 @@ import {
   getNotificationCategoryLabel,
   getNotificationCategoryBadgeClass,
 } from '../components/NotificationBellPanel';
+import PushNotificationSettingsCard from '../components/PushNotificationSettingsCard';
 import VillageMap from '../components/VillageMap';
 import {
   COMPLAINT_CATEGORIES,
@@ -188,6 +196,11 @@ function IncomingComplaintCard({
               {complaint.assignedTeam && (
                 <span className="block text-[11px] text-emerald-700 font-semibold">
                   Team: {complaint.assignedTeam}
+                </span>
+              )}
+              {complaint.assigned_worker_name && (
+                <span className="block text-[11px] text-indigo-700 font-bold">
+                  Worker: {complaint.assigned_worker_name}
                 </span>
               )}
             </div>
@@ -333,10 +346,28 @@ export function AuthorityDashboardPage() {
     isComplaintOverdue,
     updateComplaintStatus,
     updateComplaintLocationReview,
+    approvedWorkersWithAvailability,
+    workerRegistrationRequests,
   } = useApp();
 
   const [adminStateFilter, setAdminStateFilter] = useState('All');
   const [lightboxComplaint, setLightboxComplaint] = useState(null);
+
+  const availableWorkersCount = approvedWorkersWithAvailability.filter(
+    (w) => w.computedAvailability === 'available'
+  ).length;
+  const workingWorkersCount = approvedWorkersWithAvailability.filter(
+    (w) => w.computedAvailability === 'working'
+  ).length;
+  const offDutyWorkersCount = approvedWorkersWithAvailability.filter(
+    (w) => w.computedAvailability === 'off_duty'
+  ).length;
+  const offlineWorkersCount = approvedWorkersWithAvailability.filter(
+    (w) => w.computedAvailability === 'offline'
+  ).length;
+  const pendingWorkerApprovalsCount = workerRegistrationRequests.filter(
+    (r) => r.status === 'pending'
+  ).length;
 
   const visibleComplaints =
     adminStateFilter === 'All'
@@ -458,6 +489,52 @@ export function AuthorityDashboardPage() {
             Overdue (&gt;{slaTargetHours}h)
           </p>
           <p className="text-2xl font-extrabold text-red-700 mt-1">{overdueList.length}</p>
+        </div>
+      </div>
+
+      {/* Live Worker Availability & Pending Worker Approvals Bar */}
+      <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="text-xs font-extrabold text-slate-900">
+              Live Field Worker Status:
+            </span>
+          </div>
+          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-900">
+            Available: {availableWorkersCount}
+          </span>
+          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-900">
+            Working: {workingWorkersCount}
+          </span>
+          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900">
+            Off-Duty: {offDutyWorkersCount}
+          </span>
+          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700">
+            Offline: {offlineWorkersCount}
+          </span>
+          {pendingWorkerApprovalsCount > 0 && (
+            <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-amber-400 text-slate-950">
+              {pendingWorkerApprovalsCount} Pending Worker Registration
+              {pendingWorkerApprovalsCount > 1 ? 's' : ''}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/authority/availability"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-forest-900 border border-emerald-200 transition"
+          >
+            <Radio className="w-3.5 h-3.5 text-emerald-600" />
+            Worker Availability Board
+          </Link>
+          <Link
+            to="/authority/workers"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white transition"
+          >
+            <Users className="w-3.5 h-3.5" />
+            Worker Accounts &amp; Approvals
+          </Link>
         </div>
       </div>
 
@@ -825,16 +902,25 @@ export function AuthorityComplaintDetailPage() {
     updateComplaintStatus,
     updateComplaintLocationReview,
     assignCleaningTask,
+    cancelCleaningTask,
+    approvedWorkersWithAvailability,
+    tasks,
   } = useApp();
 
   const { complaint } = getAuthorizedComplaintById(id);
   const historyEntries = complaint ? getComplaintHistoryForViewer(complaint.id) : [];
+  const linkedTask = complaint
+    ? tasks.find((t) => (t.complaintId || t.complaint_id) === complaint.id && t.status !== 'Cancelled')
+    : null;
 
   const [remarks, setRemarks] = useState(complaint?.authorityRemarks || '');
   const [internalNote, setInternalNote] = useState('');
   const [rejectionReason, setRejectionReason] = useState(complaint?.rejectionReason || '');
   const [selectedTeam, setSelectedTeam] = useState(
     complaint?.assignedTeam || CLEANING_TEAMS[0]
+  );
+  const [selectedWorkerId, setSelectedWorkerId] = useState(
+    complaint?.assigned_worker_user_id || ''
   );
   const [taskDesc, setTaskDesc] = useState(
     `Clean & sanitize reported ${complaint?.category || 'issue'} at ${
@@ -874,6 +960,20 @@ export function AuthorityComplaintDetailPage() {
 
   const handleStatusChange = async (newStatus) => {
     setActionError('');
+    if (newStatus === 'worker_assigned' && selectedWorkerId) {
+      const assignRes = await assignCleaningTask({
+        complaintId: complaint.id,
+        assignedTeam: selectedTeam,
+        assignedWorkerUserId: selectedWorkerId,
+        description: taskDesc,
+        area: complaint.area,
+        priority: complaint.urgency,
+      });
+      if (!assignRes.success) {
+        setActionError(assignRes.error);
+      }
+      return;
+    }
     const res = await updateComplaintStatus(complaint.id, {
       newStatus,
       remarks,
@@ -906,10 +1006,23 @@ export function AuthorityComplaintDetailPage() {
     const res = await assignCleaningTask({
       complaintId: complaint.id,
       assignedTeam: selectedTeam,
+      assignedWorkerUserId: selectedWorkerId || null,
       description: taskDesc,
       area: complaint.area,
       priority: complaint.urgency,
     });
+    if (!res.success) {
+      setActionError(res.error);
+    }
+  };
+
+  const handleCancelAssignment = async () => {
+    if (!linkedTask) return;
+    setActionError('');
+    const res = await cancelCleaningTask(
+      linkedTask.id,
+      remarks || 'Task assignment cancelled by Administrator.'
+    );
     if (!res.success) {
       setActionError(res.error);
     }
@@ -1047,6 +1160,34 @@ export function AuthorityComplaintDetailPage() {
                   {complaint.citizen_name || complaint.userName}
                 </span>
               </div>
+              {complaint.photo_capture_source && complaint.photo_capture_source !== 'none' && (
+                <div className="sm:col-span-2">
+                  <span className="text-slate-400 block text-[10px] font-bold uppercase">
+                    Photo Capture Source &amp; Geotag
+                  </span>
+                  <span className="inline-block mt-0.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-forest-900 font-bold">
+                    {complaint.photo_capture_source === 'live_camera_gps'
+                      ? `Live Camera + Verified GPS${
+                          complaint.photo_gps_accuracy_meters
+                            ? ` (±${complaint.photo_gps_accuracy_meters}m)`
+                            : ''
+                        }`
+                      : complaint.photo_capture_source === 'live_camera_no_gps'
+                      ? 'Live Camera (No GPS)'
+                      : 'Gallery Upload'}
+                  </span>
+                </div>
+              )}
+              {complaint.assigned_worker_name && (
+                <div className="sm:col-span-2">
+                  <span className="text-slate-400 block text-[10px] font-bold uppercase">
+                    Assigned Sanitation Worker
+                  </span>
+                  <span className="font-bold text-indigo-800">
+                    {complaint.assigned_worker_name} ({complaint.assignedTeam || 'Sanitation Team'})
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Photographs */}
@@ -1322,17 +1463,60 @@ export function AuthorityComplaintDetailPage() {
             </div>
           </div>
 
-          {/* Assign Cleaning Task Form */}
+          {/* Assign Cleaning Task Form (with Specific Worker Selection & Live Availability) */}
           <form
             onSubmit={handleCreateTask}
             className="bg-white rounded-2xl border border-emerald-100 p-6 shadow-sm space-y-4"
           >
-            <h3 className="text-base font-extrabold text-slate-900">
-              Assign Cleaning Task to Sanitation Squad
-            </h3>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <h3 className="text-base font-extrabold text-slate-900">
+                Assign Cleaning Task to Worker &amp; Sanitation Squad
+              </h3>
+              <Link
+                to="/authority/availability"
+                className="text-[11px] font-bold text-forest-800 hover:underline"
+              >
+                Open Live Worker Availability →
+              </Link>
+            </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Assign Worker / Sanitation Squad
+                Select Specific Sanitation Worker (Sends Instant Notification)
+              </label>
+              <select
+                value={selectedWorkerId}
+                onChange={(e) => {
+                  const wid = e.target.value;
+                  setSelectedWorkerId(wid);
+                  const found = approvedWorkersWithAvailability.find((w) => w.id === wid);
+                  if (found?.worker_team) {
+                    setSelectedTeam(found.worker_team);
+                  }
+                }}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+              >
+                <option value="">-- Team-Level Assignment Only (No Specific Worker) --</option>
+                {approvedWorkersWithAvailability.map((w) => {
+                  const badge =
+                    w.computedAvailability === 'available'
+                      ? '🟢 AVAILABLE'
+                      : w.computedAvailability === 'working'
+                      ? '🔵 WORKING'
+                      : w.computedAvailability === 'off_duty'
+                      ? '🟡 OFF-DUTY'
+                      : '⚪ OFFLINE';
+                  return (
+                    <option key={w.id} value={w.id}>
+                      {badge} — {w.fullName} ({w.worker_code || 'WRK'}) • {w.worker_team} • Area:{' '}
+                      {w.working_area} • Active Tasks: {w.active_workload_count || 0}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Assign Sanitation Squad / Team
               </label>
               <select
                 value={selectedTeam}
@@ -1357,12 +1541,25 @@ export function AuthorityComplaintDetailPage() {
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
               />
             </div>
-            <button
-              type="submit"
-              className="w-full py-2.5 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
-            >
-              Create &amp; Assign Cleaning Task
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                className="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
+              >
+                {complaint.assigned_worker_user_id
+                  ? 'Update / Reassign Worker & Notify'
+                  : 'Create & Assign Cleaning Task'}
+              </button>
+              {linkedTask && (
+                <button
+                  type="button"
+                  onClick={handleCancelAssignment}
+                  className="py-2.5 px-4 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700"
+                >
+                  Cancel Task Assignment
+                </button>
+              )}
+            </div>
           </form>
         </div>
 
@@ -1381,9 +1578,17 @@ export function AuthorityComplaintDetailPage() {
 
 /* 22. CLEANING TASK MANAGEMENT PAGE */
 export function CleaningTaskManagementPage() {
-  const { tasks, complaints, assignCleaningTask, updateCleaningTask } = useApp();
+  const {
+    tasks,
+    complaints,
+    assignCleaningTask,
+    updateCleaningTask,
+    cancelCleaningTask,
+    approvedWorkersWithAvailability,
+  } = useApp();
   const [complaintId, setComplaintId] = useState(complaints[0]?.id || '');
   const [assignedTeam, setAssignedTeam] = useState(CLEANING_TEAMS[0]);
+  const [assignedWorkerUserId, setAssignedWorkerUserId] = useState('');
   const [description, setDescription] = useState('');
   const [area, setArea] = useState('Main Bazar Road');
   const [priority, setPriority] = useState('High');
@@ -1397,6 +1602,7 @@ export function CleaningTaskManagementPage() {
     const res = await assignCleaningTask({
       complaintId,
       assignedTeam,
+      assignedWorkerUserId: assignedWorkerUserId || null,
       description,
       area,
       priority,
@@ -1410,6 +1616,16 @@ export function CleaningTaskManagementPage() {
 
   const handleStatusUpdate = async (task, newStatus) => {
     setTaskError('');
+    if (newStatus === 'Cancelled') {
+      const cancelRes = await cancelCleaningTask(
+        task.id,
+        remarksMap[task.id] || 'Task cancelled by Administrator.'
+      );
+      if (!cancelRes.success) {
+        setTaskError(cancelRes.error);
+      }
+      return;
+    }
     const completionRemarks =
       remarksMap[task.id] !== undefined ? remarksMap[task.id] : task.completionRemarks;
     const res = await updateCleaningTask(task.id, {
@@ -1436,7 +1652,7 @@ export function CleaningTaskManagementPage() {
       {/* Create Task Form */}
       <form
         onSubmit={handleCreate}
-        className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
+        className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
       >
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">Related Complaint ID</label>
@@ -1449,6 +1665,27 @@ export function CleaningTaskManagementPage() {
             {complaints.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.id} ({c.village_name || c.city_name || c.area.split(',')[0]})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold text-slate-700 mb-1">Specific Worker</label>
+          <select
+            value={assignedWorkerUserId}
+            onChange={(e) => {
+              const wid = e.target.value;
+              setAssignedWorkerUserId(wid);
+              const found = approvedWorkersWithAvailability.find((w) => w.id === wid);
+              if (found?.worker_team) setAssignedTeam(found.worker_team);
+            }}
+            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+          >
+            <option value="">Any Team Member</option>
+            {approvedWorkersWithAvailability.map((w) => (
+              <option key={w.id} value={w.id}>
+                [{w.computedAvailability.toUpperCase()}] {w.fullName} ({w.worker_code || 'WRK'})
               </option>
             ))}
           </select>
@@ -1516,7 +1753,13 @@ export function CleaningTaskManagementPage() {
 
             <h3 className="text-sm font-bold text-slate-900">{t.description}</h3>
             <p className="text-xs text-slate-600">
-              📍 {t.area} • 👥 Assigned Team: <strong>{t.assignedTeam}</strong>
+              📍 {t.area} • 👥 Assigned Team: <strong>{t.assignedTeam || t.assigned_team}</strong>
+              {(t.assigned_worker_name || t.assignedWorkerName) && (
+                <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-bold">
+                  Worker: {t.assigned_worker_name || t.assignedWorkerName} (
+                  {t.assigned_worker_code || 'WRK'})
+                </span>
+              )}
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2 items-center">
@@ -2461,6 +2704,1149 @@ export function AuthorityNotificationsPage() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Administrator Push Notification Preferences */}
+      <div className="pt-2">
+        <PushNotificationSettingsCard />
+      </div>
+    </DashboardLayout>
+  );
+}
+
+/* 29. ADMIN WORKER AVAILABILITY DASHBOARD (Feature 3 / Part 5) */
+export function WorkerAvailabilityPage() {
+  const {
+    approvedWorkersWithAvailability,
+    complaints,
+    assignCleaningTask,
+    manageWorkerAccount,
+  } = useApp();
+
+  const [teamFilter, setTeamFilter] = useState('All');
+  const [statusCategoryFilter, setStatusCategoryFilter] = useState('All');
+  const [areaSearch, setAreaSearch] = useState('');
+  const [assignModalWorker, setAssignModalWorker] = useState(null);
+  const [selectedComplaintId, setSelectedComplaintId] = useState('');
+  const [assignInstruction, setAssignInstruction] = useState('');
+  const [assigning, setAssigning] = useState(false);
+
+  const openComplaints = complaints.filter((c) =>
+    ['submitted', 'under_review', 'verified', 'worker_assigned', 'in_progress', 'reopened'].includes(
+      normalizeComplaintStatus(c.status)
+    )
+  );
+
+  const filteredWorkers = approvedWorkersWithAvailability.filter((w) => {
+    const matchesTeam = teamFilter === 'All' || (w.worker_team || '') === teamFilter;
+    const matchesCategory =
+      statusCategoryFilter === 'All' || w.computedAvailability === statusCategoryFilter;
+    const searchTarget = `${w.fullName || ''} ${w.worker_code || ''} ${w.working_area || ''} ${
+      w.village || ''
+    } ${w.email || ''} ${w.mobile || ''}`.toLowerCase();
+    const matchesArea = !areaSearch.trim() || searchTarget.includes(areaSearch.toLowerCase());
+    return matchesTeam && matchesCategory && matchesArea;
+  });
+
+  const availableList = filteredWorkers.filter((w) => w.computedAvailability === 'available');
+  const workingList = filteredWorkers.filter((w) => w.computedAvailability === 'working');
+  const offDutyList = filteredWorkers.filter((w) => w.computedAvailability === 'off_duty');
+  const offlineList = filteredWorkers.filter((w) => w.computedAvailability === 'offline');
+
+  const categories = [
+    {
+      key: 'available',
+      title: '1. Available Workers',
+      subtitle: 'On duty, active heartbeat, no active task — ready for immediate dispatch',
+      badgeCls: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+      headerBg: 'bg-emerald-50 border-emerald-200',
+      dotCls: 'bg-emerald-500 animate-pulse',
+      list: availableList,
+    },
+    {
+      key: 'working',
+      title: '2. Working Workers',
+      subtitle: 'On duty and currently handling an active complaint cleaning task',
+      badgeCls: 'bg-blue-100 text-blue-900 border-blue-300',
+      headerBg: 'bg-blue-50 border-blue-200',
+      dotCls: 'bg-blue-600 animate-pulse',
+      list: workingList,
+    },
+    {
+      key: 'off_duty',
+      title: '3. Off-duty Workers',
+      subtitle: 'Logged in or active, explicitly switched to Off-Duty status',
+      badgeCls: 'bg-amber-100 text-amber-950 border-amber-300',
+      headerBg: 'bg-amber-50 border-amber-200',
+      dotCls: 'bg-amber-500',
+      list: offDutyList,
+    },
+    {
+      key: 'offline',
+      title: '4. Offline Workers',
+      subtitle: 'Not logged in or no active heartbeat within threshold (3 minutes)',
+      badgeCls: 'bg-slate-100 text-slate-700 border-slate-300',
+      headerBg: 'bg-slate-100 border-slate-200',
+      dotCls: 'bg-slate-400',
+      list: offlineList,
+    },
+  ];
+
+  const handleQuickAssign = async (e) => {
+    e.preventDefault();
+    if (!assignModalWorker || !selectedComplaintId) return;
+    const comp = complaints.find((c) => c.id === selectedComplaintId);
+    setAssigning(true);
+    try {
+      await assignCleaningTask({
+        complaintId: selectedComplaintId,
+        assignedTeam: assignModalWorker.worker_team || CLEANING_TEAMS[0],
+        assignedWorkerUserId: assignModalWorker.id,
+        description:
+          assignInstruction.trim() ||
+          `Clean & sanitize reported ${comp?.category || 'issue'} at ${comp?.area || 'site'}`,
+        area: comp?.area || assignModalWorker.working_area || 'Assigned Area',
+        priority: comp?.urgency || 'High',
+      });
+      setAssignModalWorker(null);
+      setSelectedComplaintId('');
+      setAssignInstruction('');
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  return (
+    <DashboardLayout
+      role="authority"
+      title="Worker Availability & Live Field Status Dashboard"
+      subtitle="Real-time sanitation worker availability categorized into Available, Working, Off-duty, and Offline based on duty state, active tasks, and live heartbeat."
+      actions={
+        <Link
+          to="/authority/workers"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
+        >
+          <UserPlus className="w-3.5 h-3.5" />
+          Manage Worker Accounts &amp; Approvals
+        </Link>
+      }
+    >
+      {/* Top Summary Counters */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase text-emerald-800">
+              Available Workers
+            </span>
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+          </div>
+          <p className="text-3xl font-black text-emerald-700 mt-1">{availableList.length}</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Ready for immediate assignment</p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-blue-200 p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase text-blue-800">Working Workers</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
+          </div>
+          <p className="text-3xl font-black text-blue-700 mt-1">{workingList.length}</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Handling active complaint task</p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase text-amber-800">
+              Off-duty Workers
+            </span>
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+          </div>
+          <p className="text-3xl font-black text-amber-700 mt-1">{offDutyList.length}</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Switched to Off-Duty</p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase text-slate-600">Offline Workers</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
+          </div>
+          <p className="text-3xl font-black text-slate-700 mt-1">{offlineList.length}</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">No recent heartbeat</p>
+        </div>
+      </div>
+
+      {/* Admin Filters: Team, Status Category, Working Area */}
+      <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={areaSearch}
+            onChange={(e) => setAreaSearch(e.target.value)}
+            placeholder="Filter by working area, name, Worker ID, phone, or email..."
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs"
+          />
+        </div>
+
+        <select
+          value={teamFilter}
+          onChange={(e) => setTeamFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+        >
+          <option value="All">All Sanitation Teams</option>
+          {CLEANING_TEAMS.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={statusCategoryFilter}
+          onChange={(e) => setStatusCategoryFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+        >
+          <option value="All">All 4 Availability Categories</option>
+          <option value="available">Available Workers Only</option>
+          <option value="working">Working Workers Only</option>
+          <option value="off_duty">Off-duty Workers Only</option>
+          <option value="offline">Offline Workers Only</option>
+        </select>
+      </div>
+
+      {/* 4 Required Availability Category Sections */}
+      <div className="space-y-6">
+        {categories
+          .filter((cat) => statusCategoryFilter === 'All' || statusCategoryFilter === cat.key)
+          .map((cat) => (
+            <div
+              key={cat.key}
+              className="bg-white rounded-2xl border border-emerald-100 overflow-hidden shadow-sm"
+            >
+              <div
+                className={`px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-2 ${cat.headerBg}`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className={`w-3 h-3 rounded-full ${cat.dotCls}`} />
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900">{cat.title}</h2>
+                    <p className="text-[11px] text-slate-600">{cat.subtitle}</p>
+                  </div>
+                </div>
+                <span className={`px-3 py-1 rounded-full text-xs font-extrabold border ${cat.badgeCls}`}>
+                  {cat.list.length} Worker{cat.list.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              {cat.list.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No workers currently in the <strong>{cat.title}</strong> category matching your filters.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
+                  {cat.list.map((w) => (
+                    <div
+                      key={w.id}
+                      className="rounded-2xl border border-slate-200/90 p-4 hover:border-emerald-300 transition space-y-3 bg-slate-50/40"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono text-xs font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-forest-900">
+                              {w.worker_code || 'WRK'}
+                            </span>
+                            <h3 className="text-sm font-extrabold text-slate-900">{w.fullName}</h3>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {w.email} {w.mobile ? `• ${w.mobile}` : ''}
+                          </p>
+                        </div>
+
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border uppercase ${cat.badgeCls}`}
+                        >
+                          {w.computedAvailability.replace('_', '-')}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs bg-white p-3 rounded-xl border border-slate-200/70">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                            Assigned Team
+                          </span>
+                          <span className="font-bold text-slate-800">
+                            {w.worker_team || 'Unassigned'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                            Working Area
+                          </span>
+                          <span className="font-bold text-slate-800">
+                            {w.working_area || w.village || 'All Wards'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                            Current Assignment
+                          </span>
+                          {w.current_assigned_complaint_id ? (
+                            <Link
+                              to={`/authority/complaints/${w.current_assigned_complaint_id}`}
+                              className="font-mono font-extrabold text-blue-700 hover:underline"
+                            >
+                              {w.current_assigned_complaint_id}
+                            </Link>
+                          ) : (
+                            <span className="text-slate-500">None</span>
+                          )}
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                            Active Workload
+                          </span>
+                          <span className="font-extrabold text-forest-900">
+                            {w.active_workload_count || 0} active task
+                            {(w.active_workload_count || 0) === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        <div className="col-span-2">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                            Last Active Heartbeat
+                          </span>
+                          <span className="text-slate-700 font-medium">
+                            {w.last_active_at
+                              ? new Date(w.last_active_at).toLocaleString()
+                              : 'Never connected'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAssignModalWorker(w);
+                            setSelectedComplaintId(openComplaints[0]?.id || '');
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
+                        >
+                          Assign Complaint Task
+                        </button>
+
+                        {w.current_assigned_complaint_id && (
+                          <Link
+                            to={`/authority/complaints/${w.current_assigned_complaint_id}`}
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-50 text-blue-800 hover:bg-blue-100"
+                          >
+                            Inspect {w.current_assigned_complaint_id} →
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+      </div>
+
+      {/* Quick Assign Task Modal */}
+      {assignModalWorker && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleQuickAssign}
+            className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-[11px] font-bold uppercase text-emerald-700">
+                  Instant Worker Dispatch
+                </span>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Assign Task to {assignModalWorker.fullName} ({assignModalWorker.worker_code})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssignModalWorker(null)}
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Select Complaint to Dispatch *
+              </label>
+              <select
+                required
+                value={selectedComplaintId}
+                onChange={(e) => setSelectedComplaintId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs"
+              >
+                {openComplaints.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.id} — {c.category} ({c.area}) [{getStatusBadgeLabel(c.status)}]
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Field Instructions for Worker
+              </label>
+              <textarea
+                rows={2}
+                value={assignInstruction}
+                onChange={(e) => setAssignInstruction(e.target.value)}
+                placeholder="Enter specific instructions (worker will receive an instant push & in-app alert)..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAssignModalWorker(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={assigning || !selectedComplaintId}
+                className="px-5 py-2 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white disabled:opacity-50"
+              >
+                {assigning ? 'Dispatching...' : 'Dispatch & Notify Worker'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}
+
+/* 30. ADMIN WORKER MANAGEMENT & REGISTRATION APPROVAL PAGE (Part 9: Modules 7.1 & 7.3) */
+export function WorkerManagementPage() {
+  const {
+    users,
+    workerRegistrationRequests,
+    adminCreateWorker,
+    reviewWorkerRegistration,
+    manageWorkerAccount,
+    sendWorkerPasswordReset,
+    computeWorkerAvailability,
+  } = useApp();
+
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [creatingWorker, setCreatingWorker] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [newWorkerForm, setNewWorkerForm] = useState({
+    fullName: '',
+    email: '',
+    mobile: '',
+    workerCode: `WRK-${Math.floor(200 + Math.random() * 799)}`,
+    assignedTeam: CLEANING_TEAMS[0],
+    workingArea: '',
+    village: '',
+    tempPassword: '',
+    activeStatus: true,
+  });
+
+  const [detailRequest, setDetailRequest] = useState(null);
+  const [rejectModalReq, setRejectModalReq] = useState(null);
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [editingWorker, setEditingWorker] = useState(null);
+
+  const pendingRegistrations = workerRegistrationRequests.filter(
+    (r) => r.status === 'pending'
+  );
+  const reviewedRegistrations = workerRegistrationRequests.filter(
+    (r) => r.status !== 'pending'
+  );
+
+  const workerAccounts = users.filter(
+    (u) =>
+      u.role === 'worker' ||
+      u.worker_approval_status === 'approved' ||
+      u.worker_approval_status === 'deactivated'
+  );
+
+  const handleCreateWorkerSubmit = async (e) => {
+    e.preventDefault();
+    setCreateError('');
+    if (!newWorkerForm.email.toLowerCase().endsWith('@gmail.com')) {
+      setCreateError('Please enter a valid @gmail.com email address for the worker.');
+      return;
+    }
+    if ((newWorkerForm.tempPassword || '').length < 6) {
+      setCreateError('Temporary password must be at least 6 characters.');
+      return;
+    }
+
+    setCreatingWorker(true);
+    try {
+      const res = await adminCreateWorker(newWorkerForm);
+      if (!res.success) {
+        setCreateError(res.error || 'Failed to create worker account.');
+        return;
+      }
+      setShowAddModal(false);
+      setNewWorkerForm({
+        fullName: '',
+        email: '',
+        mobile: '',
+        workerCode: `WRK-${Math.floor(200 + Math.random() * 799)}`,
+        assignedTeam: CLEANING_TEAMS[0],
+        workingArea: '',
+        village: '',
+        tempPassword: '',
+        activeStatus: true,
+      });
+    } finally {
+      setCreatingWorker(false);
+    }
+  };
+
+  const handleApproveRequest = async (req) => {
+    const customCode = `WRK-${Math.floor(100 + Math.random() * 899)}`;
+    await reviewWorkerRegistration(req.id, {
+      decision: 'approved',
+      workerCode: customCode,
+      assignedTeam: req.preferred_team || CLEANING_TEAMS[0],
+      workingArea: req.working_area || req.village || 'Ward 1',
+    });
+  };
+
+  const handleConfirmReject = async (e) => {
+    e.preventDefault();
+    if (!rejectModalReq) return;
+    await reviewWorkerRegistration(rejectModalReq.id, {
+      decision: 'rejected',
+      rejectionReason:
+        rejectionReason.trim() || 'Registration request was not approved by the Administrator.',
+    });
+    setRejectModalReq(null);
+    setRejectionReason('');
+  };
+
+  const handleSaveWorkerEdit = async (e) => {
+    e.preventDefault();
+    if (!editingWorker) return;
+    await manageWorkerAccount(editingWorker.id, {
+      workerTeam: editingWorker.worker_team,
+      workingArea: editingWorker.working_area,
+      workerCode: editingWorker.worker_code,
+      accountActive: editingWorker.account_active !== false,
+    });
+    setEditingWorker(null);
+  };
+
+  return (
+    <DashboardLayout
+      role="authority"
+      title="Worker Accounts & Registration Approval Manager"
+      subtitle="Module 7.1: Create & manage official sanitation worker accounts • Module 7.3: Review & approve self-registered worker requests."
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/authority/availability"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-100 text-forest-900"
+          >
+            <Radio className="w-3.5 h-3.5" />
+            Live Availability Board
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setCreateError('');
+              setShowAddModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white shadow-sm"
+          >
+            <UserPlus className="w-4 h-4" />
+            + Add Worker Account
+          </button>
+        </div>
+      }
+    >
+      {/* MODULE 7.3: PENDING WORKER REGISTRATIONS SECTION */}
+      <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-bold uppercase text-amber-800">
+              Module 7.3 — Admin Worker Approval Queue
+            </span>
+            <h2 className="text-base font-extrabold text-slate-900">
+              Pending Worker Self-Registrations ({pendingRegistrations.length})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Self-registered workers cannot access the Worker Dashboard until approved by the Administrator.
+            </p>
+          </div>
+        </div>
+
+        {pendingRegistrations.length === 0 ? (
+          <div className="p-6 rounded-xl bg-slate-50 border border-slate-200/70 text-center text-xs text-slate-500">
+            No pending worker registration requests awaiting review.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {pendingRegistrations.map((req) => (
+              <div
+                key={req.id}
+                className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-200 text-amber-950">
+                      Pending Approval
+                    </span>
+                    <span className="font-bold text-sm text-slate-900">{req.full_name}</span>
+                    <span className="text-xs text-slate-500">({req.email})</span>
+                  </div>
+                  <p className="text-xs text-slate-700">
+                    📞 <strong>Mobile:</strong> {req.mobile || '—'} • 👥{' '}
+                    <strong>Preferred Team:</strong> {req.preferred_team || CLEANING_TEAMS[0]} • 📍{' '}
+                    <strong>Working Area:</strong> {req.working_area || req.village || '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Submitted: {new Date(req.created_at).toLocaleString()}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleApproveRequest(req)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Approve Worker
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRejectModalReq(req);
+                      setRejectionReason('');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    Reject Worker
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailRequest(req)}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+                  >
+                    View Details
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* MODULE 7.1: REGISTERED & ADMIN-CREATED WORKER ACCOUNTS */}
+      <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-bold uppercase text-emerald-700">
+              Module 7.1 — Official Sanitation Workforce Directory
+            </span>
+            <h2 className="text-base font-extrabold text-slate-900">
+              Active &amp; Managed Sanitation Workers ({workerAccounts.length})
+            </h2>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-slate-500 uppercase">
+                <th className="py-2.5 px-3">Worker ID</th>
+                <th className="py-2.5 px-3">Full Name &amp; Contact</th>
+                <th className="py-2.5 px-3">Assigned Team</th>
+                <th className="py-2.5 px-3">Working Area</th>
+                <th className="py-2.5 px-3">Live Status</th>
+                <th className="py-2.5 px-3">Account State</th>
+                <th className="py-2.5 px-3 text-right">Admin Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {workerAccounts.map((w) => {
+                const avail = computeWorkerAvailability(w);
+                const isActive =
+                  w.account_active !== false && w.worker_approval_status !== 'deactivated';
+                return (
+                  <tr key={w.id} className="hover:bg-emerald-50/30">
+                    <td className="py-3 px-3 font-mono font-extrabold text-forest-900">
+                      {w.worker_code || 'WRK'}
+                    </td>
+                    <td className="py-3 px-3">
+                      <p className="font-bold text-slate-900">{w.fullName}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {w.email} {w.mobile ? `• ${w.mobile}` : ''}
+                      </p>
+                    </td>
+                    <td className="py-3 px-3 font-semibold text-slate-800">
+                      {w.worker_team || '—'}
+                    </td>
+                    <td className="py-3 px-3 text-slate-600">
+                      {w.working_area || w.village || '—'}
+                    </td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                          avail === 'available'
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : avail === 'working'
+                            ? 'bg-blue-100 text-blue-900'
+                            : avail === 'off_duty'
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {avail.replace('_', '-')}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          isActive
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-red-50 text-red-700 border border-red-200'
+                        }`}
+                      >
+                        {isActive ? 'Active' : 'Deactivated'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingWorker({ ...w })}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700"
+                        >
+                          Edit Team/Area
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            manageWorkerAccount(w.id, {
+                              accountActive: !isActive,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                            isActive
+                              ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                              : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          }`}
+                        >
+                          {isActive ? 'Deactivate' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => sendWorkerPasswordReset(w.email)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          Reset Password
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Reviewed Registration History */}
+      {reviewedRegistrations.length > 0 && (
+        <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-3">
+          <h3 className="text-sm font-extrabold text-slate-900">
+            Reviewed Worker Registration History ({reviewedRegistrations.length})
+          </h3>
+          <div className="space-y-2">
+            {reviewedRegistrations.map((req) => (
+              <div
+                key={req.id}
+                className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <span className="font-bold text-slate-900">{req.full_name}</span> ({req.email}) •{' '}
+                  {req.preferred_team} • {req.working_area}
+                  {req.rejection_reason && (
+                    <span className="block text-red-600 text-[11px]">
+                      Reason: {req.rejection_reason}
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                    req.status === 'approved'
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : 'bg-red-100 text-red-800'
+                  }`}
+                >
+                  {req.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ADD WORKER MODAL (Module 7.1) */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleCreateWorkerSubmit}
+            className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-4 my-8"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-[11px] font-bold uppercase text-emerald-700">
+                  Module 7.1 — Server-Side Worker Provisioning
+                </span>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Create Official Sanitation Worker Account
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {createError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+                {createError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={newWorkerForm.fullName}
+                  onChange={(e) =>
+                    setNewWorkerForm({ ...newWorkerForm, fullName: e.target.value })
+                  }
+                  placeholder="e.g., Ramesh Babu"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Worker ID / Code *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newWorkerForm.workerCode}
+                  onChange={(e) =>
+                    setNewWorkerForm({ ...newWorkerForm, workerCode: e.target.value })
+                  }
+                  placeholder="e.g., WRK-205"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Gmail Address *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={newWorkerForm.email}
+                  onChange={(e) => setNewWorkerForm({ ...newWorkerForm, email: e.target.value })}
+                  placeholder="worker@gmail.com"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Mobile / Phone Number *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={newWorkerForm.mobile}
+                  onChange={(e) => setNewWorkerForm({ ...newWorkerForm, mobile: e.target.value })}
+                  placeholder="+91 9876543210"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Assigned Sanitation Team *
+                </label>
+                <select
+                  value={newWorkerForm.assignedTeam}
+                  onChange={(e) =>
+                    setNewWorkerForm({ ...newWorkerForm, assignedTeam: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                >
+                  {CLEANING_TEAMS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Working Area / Ward / Zone *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newWorkerForm.workingArea}
+                  onChange={(e) =>
+                    setNewWorkerForm({
+                      ...newWorkerForm,
+                      workingArea: e.target.value,
+                      village: e.target.value,
+                    })
+                  }
+                  placeholder="e.g., Ward 4 Main Bazar, Tenali"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Temporary Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={newWorkerForm.tempPassword}
+                  onChange={(e) =>
+                    setNewWorkerForm({ ...newWorkerForm, tempPassword: e.target.value })
+                  }
+                  placeholder="Min 6 characters"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+              <div className="flex items-center pt-5">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newWorkerForm.activeStatus}
+                    onChange={(e) =>
+                      setNewWorkerForm({ ...newWorkerForm, activeStatus: e.target.checked })
+                    }
+                    className="rounded text-forest-800"
+                  />
+                  <span>Activate Worker Account Immediately</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingWorker}
+                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white disabled:opacity-50"
+              >
+                {creatingWorker ? 'Creating Worker...' : 'Create Approved Worker Account'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* VIEW PENDING REQUEST DETAILS MODAL */}
+      {detailRequest && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900">
+                Worker Registration Details
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDetailRequest(null)}
+                className="p-1.5 rounded-lg bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs bg-slate-50 p-4 rounded-2xl border border-slate-200">
+              <div>
+                <strong>Full Name:</strong> {detailRequest.full_name}
+              </div>
+              <div>
+                <strong>Email:</strong> {detailRequest.email}
+              </div>
+              <div>
+                <strong>Mobile Number:</strong> {detailRequest.mobile}
+              </div>
+              <div>
+                <strong>Preferred Sanitation Team:</strong> {detailRequest.preferred_team}
+              </div>
+              <div>
+                <strong>Preferred Working Area:</strong> {detailRequest.working_area}
+              </div>
+              <div>
+                <strong>Status:</strong> {detailRequest.status}
+              </div>
+              <div>
+                <strong>Submitted At:</strong>{' '}
+                {new Date(detailRequest.created_at).toLocaleString()}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  handleApproveRequest(detailRequest);
+                  setDetailRequest(null);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white"
+              >
+                Approve Now
+              </button>
+              <button
+                type="button"
+                onClick={() => setDetailRequest(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* REJECT WORKER MODAL */}
+      {rejectModalReq && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmReject}
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-base font-extrabold text-slate-900">
+              Reject Worker Registration — {rejectModalReq.full_name}
+            </h3>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Rejection Explanation (Sent to Applicant) *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={rejectionReason}
+                onChange={(e) => setRejectionReason(e.target.value)}
+                placeholder="Provide clear explanation for rejecting this worker registration..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectModalReq(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-red-600 text-white"
+              >
+                Confirm Rejection
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* EDIT WORKER TEAM / AREA MODAL */}
+      {editingWorker && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveWorkerEdit}
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-base font-extrabold text-slate-900">
+              Update Worker Assignment — {editingWorker.fullName}
+            </h3>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Worker ID / Code</label>
+              <input
+                type="text"
+                value={editingWorker.worker_code || ''}
+                onChange={(e) =>
+                  setEditingWorker({ ...editingWorker, worker_code: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Assigned Team</label>
+              <select
+                value={editingWorker.worker_team || CLEANING_TEAMS[0]}
+                onChange={(e) =>
+                  setEditingWorker({ ...editingWorker, worker_team: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              >
+                {CLEANING_TEAMS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Working Area</label>
+              <input
+                type="text"
+                value={editingWorker.working_area || ''}
+                onChange={(e) =>
+                  setEditingWorker({ ...editingWorker, working_area: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingWorker(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-forest-800 text-white"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </DashboardLayout>
