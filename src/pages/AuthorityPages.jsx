@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import React, { useState } from "react";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import {
   Search,
   Download,
@@ -27,7 +27,7 @@ import {
   CheckCircle2,
   XCircle,
   X,
-} from 'lucide-react';
+} from "lucide-react";
 import {
   BarChart,
   Bar,
@@ -42,31 +42,41 @@ import {
   LineChart,
   Line,
   Legend,
-} from 'recharts';
-import { useApp } from '../context/AppContext';
-import DashboardLayout from '../components/DashboardLayout';
+} from "recharts";
+import { useApp } from "../context/AppContext";
+import DashboardLayout from "../components/DashboardLayout";
 import {
   StatusBadge,
   PriorityBadge,
   normalizeComplaintStatus,
   getStatusBadgeLabel,
   getPermittedNextStatuses,
-} from '../components/StatusBadge';
-import ComplaintProgressTimeline from '../components/ComplaintProgressTimeline';
+} from "../components/StatusBadge";
+import ComplaintProgressTimeline from "../components/ComplaintProgressTimeline";
 import {
   getNotificationCategoryLabel,
   getNotificationCategoryBadgeClass,
-} from '../components/NotificationBellPanel';
-import PushNotificationSettingsCard from '../components/PushNotificationSettingsCard';
-import VillageMap from '../components/VillageMap';
+} from "../components/NotificationBellPanel";
+import PushNotificationSettingsCard from "../components/PushNotificationSettingsCard";
+import VillageMap from "../components/VillageMap";
 import {
   COMPLAINT_CATEGORIES,
   CLEANING_TEAMS,
   LOCATION_REVIEW_STATUSES,
-} from '../data/seedData';
-import { INDIA_STATES_AND_UTS, isValidCoordinatePair } from '../services/geocoding';
+} from "../data/seedData";
+import {
+  INDIA_STATES_AND_UTS,
+  isValidCoordinatePair,
+} from "../services/geocoding";
 
-const CHART_COLORS = ['#15803d', '#0284c7', '#f59e0b', '#7c3aed', '#dc2626', '#0d9488'];
+const CHART_COLORS = [
+  "#15803d",
+  "#0284c7",
+  "#f59e0b",
+  "#7c3aed",
+  "#dc2626",
+  "#0d9488",
+];
 
 /**
  * Reusable Incoming Complaint Card for Administrator Dashboard & Incoming Complaints Feed (Section 5)
@@ -80,27 +90,27 @@ function IncomingComplaintCard({
 }) {
   const [imgError, setImgError] = useState(false);
   const currentCode = normalizeComplaintStatus(complaint.status);
-  const permittedNext = getPermittedNextStatuses(currentCode, 'authority');
+  const permittedNext = getPermittedNextStatuses(currentCode, "authority");
   const hasValidCoords = isValidCoordinatePair(
     complaint.reported_latitude,
-    complaint.reported_longitude
+    complaint.reported_longitude,
   );
   const externalMapUrl = hasValidCoords
     ? `https://www.openstreetmap.org/?mlat=${complaint.reported_latitude}&mlon=${complaint.reported_longitude}#map=16/${complaint.reported_latitude}/${complaint.reported_longitude}`
     : null;
 
   return (
-    <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm hover:border-emerald-300 transition space-y-4">
-      <div className="flex flex-col lg:flex-row gap-5">
+    <div className="p-5 space-y-4 transition bg-white border shadow-sm rounded-2xl border-emerald-100 hover:border-emerald-300">
+      <div className="flex flex-col gap-5 lg:flex-row">
         {/* Submitted Photograph or Clear No-Photo State */}
-        <div className="w-full lg:w-52 shrink-0 space-y-2">
+        <div className="w-full space-y-2 lg:w-52 shrink-0">
           {complaint.photoUrl && !imgError ? (
             <div className="relative group">
               <img
                 src={complaint.photoUrl}
                 alt={complaint.title}
                 onError={() => setImgError(true)}
-                className="w-full h-36 rounded-xl object-cover border border-slate-200"
+                className="object-cover w-full border h-36 rounded-xl border-slate-200"
               />
               <button
                 type="button"
@@ -112,12 +122,12 @@ function IncomingComplaintCard({
               </button>
             </div>
           ) : (
-            <div className="w-full h-36 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center justify-center p-3 text-center text-xs text-slate-500">
-              <ImageOff className="w-5 h-5 text-slate-400 mb-1" />
+            <div className="flex flex-col items-center justify-center w-full p-3 text-xs text-center border h-36 rounded-xl bg-slate-50 border-slate-200 text-slate-500">
+              <ImageOff className="w-5 h-5 mb-1 text-slate-400" />
               <span>
                 {imgError
-                  ? 'Photograph could not be loaded.'
-                  : 'No photograph was attached to this complaint.'}
+                  ? "Photograph could not be loaded."
+                  : "No photograph was attached to this complaint."}
               </span>
             </div>
           )}
@@ -125,15 +135,15 @@ function IncomingComplaintCard({
 
         {/* Complaint Metadata, Description, Location & Actions */}
         <div className="flex-1 min-w-0 space-y-3">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs font-extrabold bg-emerald-100 text-forest-900 px-2.5 py-0.5 rounded">
                 {complaint.id}
               </span>
               <StatusBadge status={complaint.status} />
               <PriorityBadge priority={complaint.urgency} />
               <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">
-                Review: {complaint.location_review_status || 'Not Reviewed'}
+                Review: {complaint.location_review_status || "Not Reviewed"}
               </span>
               {isOverdue && (
                 <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-extrabold">
@@ -150,8 +160,12 @@ function IncomingComplaintCard({
             <div className="text-[11px] font-bold uppercase text-emerald-700">
               {complaint.category}
             </div>
-            <h3 className="text-base font-extrabold text-slate-900 mt-0.5">{complaint.title}</h3>
-            <p className="text-xs text-slate-600 mt-1 leading-relaxed">{complaint.description}</p>
+            <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
+              {complaint.title}
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              {complaint.description}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
@@ -168,7 +182,8 @@ function IncomingComplaintCard({
               {hasValidCoords ? (
                 <div className="flex items-center gap-2">
                   <span className="font-mono font-bold text-emerald-800">
-                    {complaint.reported_latitude}°N, {complaint.reported_longitude}°E
+                    {complaint.reported_latitude}°N,{" "}
+                    {complaint.reported_longitude}°E
                   </span>
                   {externalMapUrl && (
                     <a
@@ -183,7 +198,9 @@ function IncomingComplaintCard({
                   )}
                 </div>
               ) : (
-                <span className="text-slate-500">Manual entry (No GPS coords)</span>
+                <span className="text-slate-500">
+                  Manual entry (No GPS coords)
+                </span>
               )}
             </div>
             <div>
@@ -207,14 +224,14 @@ function IncomingComplaintCard({
           </div>
 
           {/* Role & State-Permitted Action Buttons */}
-          <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
             <div className="flex flex-wrap items-center gap-1.5">
-              {permittedNext.includes('under_review') && (
+              {permittedNext.includes("under_review") && (
                 <button
                   type="button"
                   onClick={() =>
                     onQuickStatusChange(complaint.id, {
-                      newStatus: 'under_review',
+                      newStatus: "under_review",
                       remarks: `Complaint ${complaint.id} is now under administrative verification.`,
                     })
                   }
@@ -224,13 +241,14 @@ function IncomingComplaintCard({
                 </button>
               )}
 
-              {permittedNext.includes('verified') && (
+              {permittedNext.includes("verified") && (
                 <button
                   type="button"
                   onClick={() =>
                     onQuickStatusChange(complaint.id, {
-                      newStatus: 'verified',
-                      remarks: 'Verified genuine sanitation issue (+10 Green Points credited).',
+                      newStatus: "verified",
+                      remarks:
+                        "Verified genuine sanitation issue (+10 Green Points credited).",
                     })
                   }
                   className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white transition"
@@ -239,12 +257,12 @@ function IncomingComplaintCard({
                 </button>
               )}
 
-              {permittedNext.includes('worker_assigned') && (
+              {permittedNext.includes("worker_assigned") && (
                 <button
                   type="button"
                   onClick={() =>
                     onQuickStatusChange(complaint.id, {
-                      newStatus: 'worker_assigned',
+                      newStatus: "worker_assigned",
                       assignedTeam: complaint.assignedTeam || CLEANING_TEAMS[0],
                       remarks: `Sanitation worker assigned (${
                         complaint.assignedTeam || CLEANING_TEAMS[0]
@@ -257,13 +275,14 @@ function IncomingComplaintCard({
                 </button>
               )}
 
-              {permittedNext.includes('in_progress') && (
+              {permittedNext.includes("in_progress") && (
                 <button
                   type="button"
                   onClick={() =>
                     onQuickStatusChange(complaint.id, {
-                      newStatus: 'in_progress',
-                      remarks: 'Cleaning work started at the reported location.',
+                      newStatus: "in_progress",
+                      remarks:
+                        "Cleaning work started at the reported location.",
                     })
                   }
                   className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white transition"
@@ -272,13 +291,14 @@ function IncomingComplaintCard({
                 </button>
               )}
 
-              {permittedNext.includes('resolved') && (
+              {permittedNext.includes("resolved") && (
                 <button
                   type="button"
                   onClick={() =>
                     onQuickStatusChange(complaint.id, {
-                      newStatus: 'resolved',
-                      remarks: 'Sanitation issue cleaned and verified as resolved.',
+                      newStatus: "resolved",
+                      remarks:
+                        "Sanitation issue cleaned and verified as resolved.",
                     })
                   }
                   className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition"
@@ -287,13 +307,14 @@ function IncomingComplaintCard({
                 </button>
               )}
 
-              {permittedNext.includes('reopened') && (
+              {permittedNext.includes("reopened") && (
                 <button
                   type="button"
                   onClick={() =>
                     onQuickStatusChange(complaint.id, {
-                      newStatus: 'reopened',
-                      remarks: 'Complaint reopened by Administrator for further attention.',
+                      newStatus: "reopened",
+                      remarks:
+                        "Complaint reopened by Administrator for further attention.",
                     })
                   }
                   className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white transition"
@@ -349,76 +370,90 @@ export function AuthorityDashboardPage() {
     approvedWorkersWithAvailability,
     workerRegistrationRequests,
   } = useApp();
+  const safeApprovedWorkers = Array.isArray(approvedWorkersWithAvailability)
+    ? approvedWorkersWithAvailability
+    : [];
 
-  const [adminStateFilter, setAdminStateFilter] = useState('All');
+  const safeWorkerRegistrationRequests = Array.isArray(
+    workerRegistrationRequests,
+  )
+    ? workerRegistrationRequests
+    : [];
+  const [adminStateFilter, setAdminStateFilter] = useState("All");
   const [lightboxComplaint, setLightboxComplaint] = useState(null);
 
-  const availableWorkersCount = approvedWorkersWithAvailability.filter(
-    (w) => w.computedAvailability === 'available'
+  const availableWorkersCount = safeApprovedWorkers.filter(
+    (w) => w.computedAvailability === "available",
   ).length;
-  const workingWorkersCount = approvedWorkersWithAvailability.filter(
-    (w) => w.computedAvailability === 'working'
+  const workingWorkersCount = safeApprovedWorkers.filter(
+    (w) => w.computedAvailability === "working",
   ).length;
-  const offDutyWorkersCount = approvedWorkersWithAvailability.filter(
-    (w) => w.computedAvailability === 'off_duty'
+  const offDutyWorkersCount = safeApprovedWorkers.filter(
+    (w) => w.computedAvailability === "off_duty",
   ).length;
-  const offlineWorkersCount = approvedWorkersWithAvailability.filter(
-    (w) => w.computedAvailability === 'offline'
+  const offlineWorkersCount = safeApprovedWorkers.filter(
+    (w) => w.computedAvailability === "offline",
   ).length;
-  const pendingWorkerApprovalsCount = workerRegistrationRequests.filter(
-    (r) => r.status === 'pending'
+  const pendingWorkerApprovalsCount = safeWorkerRegistrationRequests.filter(
+    (r) => r.status === "pending",
   ).length;
 
   const visibleComplaints =
-    adminStateFilter === 'All'
+    adminStateFilter === "All"
       ? complaints
       : complaints.filter(
-          (c) => (c.state_name || '').toLowerCase() === adminStateFilter.toLowerCase()
+          (c) =>
+            (c.state_name || "").toLowerCase() ===
+            adminStateFilter.toLowerCase(),
         );
 
   const totalComplaints = visibleComplaints.length;
   const awaitingVerification = visibleComplaints.filter((c) =>
-    ['submitted', 'under_review', 'reopened'].includes(normalizeComplaintStatus(c.status))
+    ["submitted", "under_review", "reopened"].includes(
+      normalizeComplaintStatus(c.status),
+    ),
   ).length;
   const verifiedCount = visibleComplaints.filter(
-    (c) => normalizeComplaintStatus(c.status) === 'verified'
+    (c) => normalizeComplaintStatus(c.status) === "verified",
   ).length;
   const tasksInProgress = visibleComplaints.filter((c) =>
-    ['worker_assigned', 'in_progress'].includes(normalizeComplaintStatus(c.status))
+    ["worker_assigned", "in_progress"].includes(
+      normalizeComplaintStatus(c.status),
+    ),
   ).length;
   const resolvedCount = visibleComplaints.filter(
-    (c) => normalizeComplaintStatus(c.status) === 'resolved'
+    (c) => normalizeComplaintStatus(c.status) === "resolved",
   ).length;
   const overdueList = visibleComplaints.filter((c) => isComplaintOverdue(c));
 
   const categoryData = COMPLAINT_CATEGORIES.map((cat) => ({
-    name: cat.split(' ')[0],
+    name: cat.split(" ")[0],
     fullName: cat,
     count: visibleComplaints.filter((c) => c.category === cat).length,
   })).filter((d) => d.count > 0);
 
   const statusData = [
-    { key: 'submitted', label: 'Submitted' },
-    { key: 'under_review', label: 'Under Verification' },
-    { key: 'verified', label: 'Verified' },
-    { key: 'worker_assigned', label: 'Worker Assigned' },
-    { key: 'in_progress', label: 'Cleaning In Progress' },
-    { key: 'resolved', label: 'Resolved' },
-    { key: 'rejected', label: 'Not Approved' },
+    { key: "submitted", label: "Submitted" },
+    { key: "under_review", label: "Under Verification" },
+    { key: "verified", label: "Verified" },
+    { key: "worker_assigned", label: "Worker Assigned" },
+    { key: "in_progress", label: "Cleaning In Progress" },
+    { key: "resolved", label: "Resolved" },
+    { key: "rejected", label: "Not Approved" },
   ]
     .map((st) => ({
       name: st.label,
       value: visibleComplaints.filter(
-        (c) => normalizeComplaintStatus(c.status) === st.key
+        (c) => normalizeComplaintStatus(c.status) === st.key,
       ).length,
     }))
     .filter((d) => d.value > 0);
 
   const handleRequestClarification = (complaintId) => {
     updateComplaintLocationReview(complaintId, {
-      reviewStatus: 'Needs Clarification',
+      reviewStatus: "Needs Clarification",
       reviewNote:
-        'Please provide a clearer landmark or additional location description for your complaint.',
+        "Please provide a clearer landmark or additional location description for your complaint.",
     });
   };
 
@@ -464,36 +499,58 @@ export function AuthorityDashboardPage() {
     >
       {/* 6 Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-slate-500 uppercase">Total Complaints</p>
-          <p className="text-2xl font-extrabold text-slate-900 mt-1">{totalComplaints}</p>
+        <div className="p-4 bg-white border shadow-sm rounded-2xl border-emerald-100">
+          <p className="text-[11px] font-bold text-slate-500 uppercase">
+            Total Complaints
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-slate-900">
+            {totalComplaints}
+          </p>
         </div>
-        <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-amber-800 uppercase">Incoming / Review</p>
-          <p className="text-2xl font-extrabold text-amber-600 mt-1">{awaitingVerification}</p>
+        <div className="p-4 bg-white border shadow-sm rounded-2xl border-amber-200">
+          <p className="text-[11px] font-bold text-amber-800 uppercase">
+            Incoming / Review
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-amber-600">
+            {awaitingVerification}
+          </p>
         </div>
-        <div className="bg-white rounded-2xl border border-blue-200 p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-blue-800 uppercase">Verified</p>
-          <p className="text-2xl font-extrabold text-blue-700 mt-1">{verifiedCount}</p>
+        <div className="p-4 bg-white border border-blue-200 shadow-sm rounded-2xl">
+          <p className="text-[11px] font-bold text-blue-800 uppercase">
+            Verified
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-blue-700">
+            {verifiedCount}
+          </p>
         </div>
-        <div className="bg-white rounded-2xl border border-purple-200 p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-purple-800 uppercase">Worker / In Progress</p>
-          <p className="text-2xl font-extrabold text-purple-700 mt-1">{tasksInProgress}</p>
+        <div className="p-4 bg-white border border-purple-200 shadow-sm rounded-2xl">
+          <p className="text-[11px] font-bold text-purple-800 uppercase">
+            Worker / In Progress
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-purple-700">
+            {tasksInProgress}
+          </p>
         </div>
-        <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
-          <p className="text-[11px] font-bold text-emerald-800 uppercase">Resolved</p>
-          <p className="text-2xl font-extrabold text-emerald-700 mt-1">{resolvedCount}</p>
+        <div className="p-4 bg-white border shadow-sm rounded-2xl border-emerald-200">
+          <p className="text-[11px] font-bold text-emerald-800 uppercase">
+            Resolved
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-emerald-700">
+            {resolvedCount}
+          </p>
         </div>
-        <div className="bg-red-50 rounded-2xl border border-red-200 p-4 shadow-sm">
+        <div className="p-4 border border-red-200 shadow-sm bg-red-50 rounded-2xl">
           <p className="text-[11px] font-bold text-red-800 uppercase">
             Overdue (&gt;{slaTargetHours}h)
           </p>
-          <p className="text-2xl font-extrabold text-red-700 mt-1">{overdueList.length}</p>
+          <p className="mt-1 text-2xl font-extrabold text-red-700">
+            {overdueList.length}
+          </p>
         </div>
       </div>
 
       {/* Live Worker Availability & Pending Worker Approvals Bar */}
-      <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col justify-between gap-4 p-4 bg-white border shadow-sm rounded-2xl border-emerald-200 lg:flex-row lg:items-center">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -516,7 +573,7 @@ export function AuthorityDashboardPage() {
           {pendingWorkerApprovalsCount > 0 && (
             <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-amber-400 text-slate-950">
               {pendingWorkerApprovalsCount} Pending Worker Registration
-              {pendingWorkerApprovalsCount > 1 ? 's' : ''}
+              {pendingWorkerApprovalsCount > 1 ? "s" : ""}
             </span>
           )}
         </div>
@@ -539,10 +596,12 @@ export function AuthorityDashboardPage() {
       </div>
 
       {/* Quick Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="p-5 bg-white border shadow-sm rounded-2xl border-emerald-100">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-extrabold text-slate-900">Complaints by Category</h2>
+            <h2 className="text-sm font-extrabold text-slate-900">
+              Complaints by Category
+            </h2>
             <Link
               to="/authority/reports"
               className="text-xs font-bold text-forest-800 hover:underline"
@@ -563,8 +622,8 @@ export function AuthorityDashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm">
-          <h2 className="text-sm font-extrabold text-slate-900 mb-3">
+        <div className="p-5 bg-white border shadow-sm rounded-2xl border-emerald-100">
+          <h2 className="mb-3 text-sm font-extrabold text-slate-900">
             Complaint Lifecycle Distribution
           </h2>
           <div className="h-56">
@@ -580,7 +639,10 @@ export function AuthorityDashboardPage() {
                   label
                 >
                   {statusData.map((_, idx) => (
-                    <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                    <Cell
+                      key={idx}
+                      fill={CHART_COLORS[idx % CHART_COLORS.length]}
+                    />
                   ))}
                 </Pie>
                 <Tooltip />
@@ -595,14 +657,18 @@ export function AuthorityDashboardPage() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-lg font-extrabold text-slate-900">Incoming Complaints</h2>
+            <h2 className="text-lg font-extrabold text-slate-900">
+              Incoming Complaints
+            </h2>
             <p className="text-xs text-slate-500">
-              All citizen-submitted sanitation complaints within your authorized administrator scope, including photographs, descriptions, and location evidence.
+              All citizen-submitted sanitation complaints within your authorized
+              administrator scope, including photographs, descriptions, and
+              location evidence.
             </p>
           </div>
           <Link
             to="/authority/complaints"
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-forest-800 text-white"
+            className="px-4 py-2 text-xs font-bold text-white rounded-xl bg-forest-800"
           >
             View All Incoming Complaints ({visibleComplaints.length}) →
           </Link>
@@ -624,8 +690,8 @@ export function AuthorityDashboardPage() {
 
       {/* Photograph Lightbox Modal */}
       {lightboxComplaint && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-5 space-y-3 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+          <div className="w-full max-w-2xl p-5 space-y-3 bg-white shadow-2xl rounded-3xl">
             <div className="flex items-center justify-between">
               <div>
                 <span className="font-mono text-xs font-bold text-forest-900">
@@ -648,7 +714,9 @@ export function AuthorityDashboardPage() {
               alt={lightboxComplaint.title}
               className="w-full max-h-[420px] object-contain rounded-2xl bg-slate-900"
             />
-            <p className="text-xs text-slate-600">{lightboxComplaint.description}</p>
+            <p className="text-xs text-slate-600">
+              {lightboxComplaint.description}
+            </p>
           </div>
         </div>
       )}
@@ -665,42 +733,53 @@ export function ComplaintManagementPage() {
     updateComplaintStatus,
     updateComplaintLocationReview,
   } = useApp();
-  const [search, setSearch] = useState('');
-  const [stateFilter, setStateFilter] = useState('All');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [search, setSearch] = useState("");
+  const [stateFilter, setStateFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [categoryFilter, setCategoryFilter] = useState("All");
   const [onlyOverdue, setOnlyOverdue] = useState(false);
-  const [sortBy, setSortBy] = useState('newest');
+  const [sortBy, setSortBy] = useState("newest");
   const [page, setPage] = useState(1);
   const [lightboxComplaint, setLightboxComplaint] = useState(null);
   const pageSize = 6;
 
   const filtered = complaints
     .filter((c) => {
-      const combinedLocation = `${c.locality || ''} ${c.village_name || ''} ${c.city_name || ''} ${
-        c.district_name || ''
-      } ${c.state_name || ''} ${c.area || ''}`.toLowerCase();
+      const combinedLocation =
+        `${c.locality || ""} ${c.village_name || ""} ${c.city_name || ""} ${
+          c.district_name || ""
+        } ${c.state_name || ""} ${c.area || ""}`.toLowerCase();
 
       const matchesSearch =
         c.id.toLowerCase().includes(search.toLowerCase()) ||
         c.title.toLowerCase().includes(search.toLowerCase()) ||
         c.description.toLowerCase().includes(search.toLowerCase()) ||
         combinedLocation.includes(search.toLowerCase()) ||
-        (c.userName || '').toLowerCase().includes(search.toLowerCase());
+        (c.userName || "").toLowerCase().includes(search.toLowerCase());
 
       const matchesState =
-        stateFilter === 'All' ||
-        (c.state_name || '').toLowerCase() === stateFilter.toLowerCase();
+        stateFilter === "All" ||
+        (c.state_name || "").toLowerCase() === stateFilter.toLowerCase();
       const matchesStatus =
-        statusFilter === 'All' || normalizeComplaintStatus(c.status) === statusFilter;
-      const matchesCategory = categoryFilter === 'All' || c.category === categoryFilter;
+        statusFilter === "All" ||
+        normalizeComplaintStatus(c.status) === statusFilter;
+      const matchesCategory =
+        categoryFilter === "All" || c.category === categoryFilter;
       const matchesOverdue = !onlyOverdue || isComplaintOverdue(c);
 
-      return matchesSearch && matchesState && matchesStatus && matchesCategory && matchesOverdue;
+      return (
+        matchesSearch &&
+        matchesState &&
+        matchesStatus &&
+        matchesCategory &&
+        matchesOverdue
+      );
     })
     .sort((a, b) => {
-      if (sortBy === 'newest') return new Date(b.submittedAt) - new Date(a.submittedAt);
-      if (sortBy === 'oldest') return new Date(a.submittedAt) - new Date(b.submittedAt);
+      if (sortBy === "newest")
+        return new Date(b.submittedAt) - new Date(a.submittedAt);
+      if (sortBy === "oldest")
+        return new Date(a.submittedAt) - new Date(b.submittedAt);
       return 0;
     });
 
@@ -709,9 +788,9 @@ export function ComplaintManagementPage() {
 
   const handleRequestClarification = (complaintId) => {
     updateComplaintLocationReview(complaintId, {
-      reviewStatus: 'Needs Clarification',
+      reviewStatus: "Needs Clarification",
       reviewNote:
-        'Please provide a clearer landmark or additional location description for your complaint.',
+        "Please provide a clearer landmark or additional location description for your complaint.",
     });
   };
 
@@ -722,7 +801,7 @@ export function ComplaintManagementPage() {
       subtitle="View all citizen complaints across India with submitted photographs, descriptions, coordinates, and lifecycle actions."
     >
       {/* Filters Bar */}
-      <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-1 gap-3 p-4 bg-white border shadow-sm rounded-2xl border-emerald-100 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
@@ -733,7 +812,7 @@ export function ComplaintManagementPage() {
               setPage(1);
             }}
             placeholder="Search ID, description, citizen, village, city, or street..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs"
+            className="w-full py-2 pr-3 text-xs border pl-9 rounded-xl border-slate-200"
           />
         </div>
 
@@ -743,7 +822,7 @@ export function ComplaintManagementPage() {
             setStateFilter(e.target.value);
             setPage(1);
           }}
-          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+          className="px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
         >
           <option value="All">All States / UTs</option>
           {INDIA_STATES_AND_UTS.map((st) => (
@@ -759,7 +838,7 @@ export function ComplaintManagementPage() {
             setStatusFilter(e.target.value);
             setPage(1);
           }}
-          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+          className="px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
         >
           <option value="All">All Statuses</option>
           <option value="submitted">Submitted</option>
@@ -778,7 +857,7 @@ export function ComplaintManagementPage() {
             setCategoryFilter(e.target.value);
             setPage(1);
           }}
-          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+          className="px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
         >
           <option value="All">All Categories</option>
           {COMPLAINT_CATEGORIES.map((cat) => (
@@ -797,7 +876,7 @@ export function ComplaintManagementPage() {
                 setOnlyOverdue(e.target.checked);
                 setPage(1);
               }}
-              className="rounded text-red-600"
+              className="text-red-600 rounded"
             />
             <span>Overdue (&gt;{slaTargetHours}h)</span>
           </label>
@@ -815,7 +894,7 @@ export function ComplaintManagementPage() {
       {/* Incoming Complaint Cards */}
       <div className="space-y-4">
         {paginated.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-emerald-100 p-8 text-center text-xs text-slate-600">
+          <div className="p-8 text-xs text-center bg-white border rounded-2xl border-emerald-100 text-slate-600">
             No incoming complaints match the selected filters.
           </div>
         ) : (
@@ -832,7 +911,7 @@ export function ComplaintManagementPage() {
         )}
 
         {/* Pagination */}
-        <div className="bg-white rounded-2xl border border-emerald-100 px-5 py-3 flex items-center justify-between text-xs text-slate-600">
+        <div className="flex items-center justify-between px-5 py-3 text-xs bg-white border rounded-2xl border-emerald-100 text-slate-600">
           <span>
             Showing {paginated.length} of {filtered.length} incoming complaints
           </span>
@@ -841,7 +920,7 @@ export function ComplaintManagementPage() {
               type="button"
               disabled={page <= 1}
               onClick={() => setPage((p) => p - 1)}
-              className="px-3 py-1 rounded-lg border border-slate-200 disabled:opacity-40"
+              className="px-3 py-1 border rounded-lg border-slate-200 disabled:opacity-40"
             >
               Prev
             </button>
@@ -852,7 +931,7 @@ export function ComplaintManagementPage() {
               type="button"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => p + 1)}
-              className="px-3 py-1 rounded-lg border border-slate-200 disabled:opacity-40"
+              className="px-3 py-1 border rounded-lg border-slate-200 disabled:opacity-40"
             >
               Next
             </button>
@@ -861,8 +940,8 @@ export function ComplaintManagementPage() {
       </div>
 
       {lightboxComplaint && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-5 space-y-3 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+          <div className="w-full max-w-2xl p-5 space-y-3 bg-white shadow-2xl rounded-3xl">
             <div className="flex items-center justify-between">
               <div>
                 <span className="font-mono text-xs font-bold text-forest-900">
@@ -885,7 +964,9 @@ export function ComplaintManagementPage() {
               alt={lightboxComplaint.title}
               className="w-full max-h-[420px] object-contain rounded-2xl bg-slate-900"
             />
-            <p className="text-xs text-slate-600">{lightboxComplaint.description}</p>
+            <p className="text-xs text-slate-600">
+              {lightboxComplaint.description}
+            </p>
           </div>
         </div>
       )}
@@ -906,38 +987,56 @@ export function AuthorityComplaintDetailPage() {
     approvedWorkersWithAvailability,
     tasks,
   } = useApp();
+  const safeApprovedWorkers = Array.isArray(approvedWorkersWithAvailability)
+    ? approvedWorkersWithAvailability
+    : [];
 
+  const safeWorkerRegistrationRequests = Array.isArray(
+    workerRegistrationRequests,
+  )
+    ? workerRegistrationRequests
+    : [];
   const { complaint } = getAuthorizedComplaintById(id);
-  const historyEntries = complaint ? getComplaintHistoryForViewer(complaint.id) : [];
+  const historyEntries = complaint
+    ? getComplaintHistoryForViewer(complaint.id)
+    : [];
   const linkedTask = complaint
-    ? tasks.find((t) => (t.complaintId || t.complaint_id) === complaint.id && t.status !== 'Cancelled')
+    ? tasks.find(
+        (t) =>
+          (t.complaintId || t.complaint_id) === complaint.id &&
+          t.status !== "Cancelled",
+      )
     : null;
 
-  const [remarks, setRemarks] = useState(complaint?.authorityRemarks || '');
-  const [internalNote, setInternalNote] = useState('');
-  const [rejectionReason, setRejectionReason] = useState(complaint?.rejectionReason || '');
+  const [remarks, setRemarks] = useState(complaint?.authorityRemarks || "");
+  const [internalNote, setInternalNote] = useState("");
+  const [rejectionReason, setRejectionReason] = useState(
+    complaint?.rejectionReason || "",
+  );
   const [selectedTeam, setSelectedTeam] = useState(
-    complaint?.assignedTeam || CLEANING_TEAMS[0]
+    complaint?.assignedTeam || CLEANING_TEAMS[0],
   );
   const [selectedWorkerId, setSelectedWorkerId] = useState(
-    complaint?.assigned_worker_user_id || ''
+    complaint?.assigned_worker_user_id || "",
   );
   const [taskDesc, setTaskDesc] = useState(
-    `Clean & sanitize reported ${complaint?.category || 'issue'} at ${
-      complaint?.area || 'site'
-    }`
+    `Clean & sanitize reported ${complaint?.category || "issue"} at ${
+      complaint?.area || "site"
+    }`,
   );
   const [reviewStatus, setReviewStatus] = useState(
-    complaint?.location_review_status || 'Not Reviewed'
+    complaint?.location_review_status || "Not Reviewed",
   );
-  const [reviewNote, setReviewNote] = useState(complaint?.location_review_note || '');
-  const [actionError, setActionError] = useState('');
+  const [reviewNote, setReviewNote] = useState(
+    complaint?.location_review_note || "",
+  );
+  const [actionError, setActionError] = useState("");
   const [imgLoadError, setImgLoadError] = useState(false);
 
   if (!complaint) {
     return (
       <DashboardLayout role="authority" title="Complaint Not Found">
-        <div className="bg-white rounded-2xl border border-emerald-100 p-6 space-y-3">
+        <div className="p-6 space-y-3 bg-white border rounded-2xl border-emerald-100">
           <p className="text-xs">No complaint found with ID {id}.</p>
           <Link
             to="/authority/complaints"
@@ -952,15 +1051,15 @@ export function AuthorityComplaintDetailPage() {
   }
 
   const currentCode = normalizeComplaintStatus(complaint.status);
-  const permittedNext = getPermittedNextStatuses(currentCode, 'authority');
+  const permittedNext = getPermittedNextStatuses(currentCode, "authority");
   const hasValidCoords = isValidCoordinatePair(
     complaint.reported_latitude,
-    complaint.reported_longitude
+    complaint.reported_longitude,
   );
 
   const handleStatusChange = async (newStatus) => {
-    setActionError('');
-    if (newStatus === 'worker_assigned' && selectedWorkerId) {
+    setActionError("");
+    if (newStatus === "worker_assigned" && selectedWorkerId) {
       const assignRes = await assignCleaningTask({
         complaintId: complaint.id,
         assignedTeam: selectedTeam,
@@ -984,13 +1083,13 @@ export function AuthorityComplaintDetailPage() {
     if (!res.success) {
       setActionError(res.error);
     } else {
-      setInternalNote('');
+      setInternalNote("");
     }
   };
 
   const handleSaveLocationReview = (e) => {
     e.preventDefault();
-    setActionError('');
+    setActionError("");
     const res = updateComplaintLocationReview(complaint.id, {
       reviewStatus,
       reviewNote,
@@ -1002,7 +1101,7 @@ export function AuthorityComplaintDetailPage() {
 
   const handleCreateTask = async (e) => {
     e.preventDefault();
-    setActionError('');
+    setActionError("");
     const res = await assignCleaningTask({
       complaintId: complaint.id,
       assignedTeam: selectedTeam,
@@ -1018,10 +1117,10 @@ export function AuthorityComplaintDetailPage() {
 
   const handleCancelAssignment = async () => {
     if (!linkedTask) return;
-    setActionError('');
+    setActionError("");
     const res = await cancelCleaningTask(
       linkedTask.id,
-      remarks || 'Task assignment cancelled by Administrator.'
+      remarks || "Task assignment cancelled by Administrator.",
     );
     if (!res.success) {
       setActionError(res.error);
@@ -1056,7 +1155,7 @@ export function AuthorityComplaintDetailPage() {
       )}
 
       {/* DEDICATED SECTION: REPORTED LOCATION & EVIDENCE */}
-      <div className="bg-white rounded-2xl border border-emerald-200 p-6 shadow-sm space-y-5">
+      <div className="p-6 space-y-5 bg-white border shadow-sm rounded-2xl border-emerald-200">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <div>
             <span className="text-xs font-bold uppercase text-emerald-700">
@@ -1072,41 +1171,50 @@ export function AuthorityComplaintDetailPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left: Structured Location, Description & Photographs */}
-          <div className="lg:col-span-6 space-y-4">
+          <div className="space-y-4 lg:col-span-6">
             <div>
-              <h3 className="text-base font-bold text-slate-900">{complaint.title}</h3>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+              <h3 className="text-base font-bold text-slate-900">
+                {complaint.title}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
                 {complaint.description}
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs">
+            <div className="grid grid-cols-1 gap-3 p-4 text-xs border sm:grid-cols-2 rounded-2xl bg-slate-50 border-slate-200/80">
               <div>
                 <span className="text-slate-400 block text-[10px] font-bold uppercase">
                   Complaint ID
                 </span>
-                <span className="font-mono font-bold text-forest-900">{complaint.id}</span>
+                <span className="font-mono font-bold text-forest-900">
+                  {complaint.id}
+                </span>
               </div>
               <div>
                 <span className="text-slate-400 block text-[10px] font-bold uppercase">
                   Category
                 </span>
-                <span className="font-bold text-slate-800">{complaint.category}</span>
+                <span className="font-bold text-slate-800">
+                  {complaint.category}
+                </span>
               </div>
               <div className="sm:col-span-2">
                 <span className="text-slate-400 block text-[10px] font-bold uppercase">
                   Reported Address
                 </span>
-                <span className="font-bold text-slate-900">{complaint.area}</span>
+                <span className="font-bold text-slate-900">
+                  {complaint.area}
+                </span>
               </div>
               <div>
                 <span className="text-slate-400 block text-[10px] font-bold uppercase">
                   State &amp; District
                 </span>
                 <span className="font-semibold text-slate-800">
-                  {complaint.state_name || '—'} / {complaint.district_name || '—'}
+                  {complaint.state_name || "—"} /{" "}
+                  {complaint.district_name || "—"}
                 </span>
               </div>
               <div>
@@ -1114,7 +1222,7 @@ export function AuthorityComplaintDetailPage() {
                   Village, Town, or City
                 </span>
                 <span className="font-semibold text-slate-800">
-                  {complaint.village_name || complaint.city_name || '—'}
+                  {complaint.village_name || complaint.city_name || "—"}
                 </span>
               </div>
               <div>
@@ -1122,8 +1230,8 @@ export function AuthorityComplaintDetailPage() {
                   Locality / Landmark
                 </span>
                 <span className="font-semibold text-slate-800">
-                  {complaint.locality || '—'}{' '}
-                  {complaint.landmark ? `(${complaint.landmark})` : ''}
+                  {complaint.locality || "—"}{" "}
+                  {complaint.landmark ? `(${complaint.landmark})` : ""}
                 </span>
               </div>
               <div>
@@ -1141,7 +1249,7 @@ export function AuthorityComplaintDetailPage() {
                 <span className="font-mono font-bold text-emerald-800">
                   {hasValidCoords
                     ? `${complaint.reported_latitude}° N, ${complaint.reported_longitude}° E`
-                    : 'Not provided'}
+                    : "Not provided"}
                 </span>
               </div>
               <div>
@@ -1160,40 +1268,43 @@ export function AuthorityComplaintDetailPage() {
                   {complaint.citizen_name || complaint.userName}
                 </span>
               </div>
-              {complaint.photo_capture_source && complaint.photo_capture_source !== 'none' && (
-                <div className="sm:col-span-2">
-                  <span className="text-slate-400 block text-[10px] font-bold uppercase">
-                    Photo Capture Source &amp; Geotag
-                  </span>
-                  <span className="inline-block mt-0.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-forest-900 font-bold">
-                    {complaint.photo_capture_source === 'live_camera_gps'
-                      ? `Live Camera + Verified GPS${
-                          complaint.photo_gps_accuracy_meters
-                            ? ` (±${complaint.photo_gps_accuracy_meters}m)`
-                            : ''
-                        }`
-                      : complaint.photo_capture_source === 'live_camera_no_gps'
-                      ? 'Live Camera (No GPS)'
-                      : 'Gallery Upload'}
-                  </span>
-                </div>
-              )}
+              {complaint.photo_capture_source &&
+                complaint.photo_capture_source !== "none" && (
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-400 block text-[10px] font-bold uppercase">
+                      Photo Capture Source &amp; Geotag
+                    </span>
+                    <span className="inline-block mt-0.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-forest-900 font-bold">
+                      {complaint.photo_capture_source === "live_camera_gps"
+                        ? `Live Camera + Verified GPS${
+                            complaint.photo_gps_accuracy_meters
+                              ? ` (±${complaint.photo_gps_accuracy_meters}m)`
+                              : ""
+                          }`
+                        : complaint.photo_capture_source ===
+                            "live_camera_no_gps"
+                          ? "Live Camera (No GPS)"
+                          : "Gallery Upload"}
+                    </span>
+                  </div>
+                )}
               {complaint.assigned_worker_name && (
                 <div className="sm:col-span-2">
                   <span className="text-slate-400 block text-[10px] font-bold uppercase">
                     Assigned Sanitation Worker
                   </span>
                   <span className="font-bold text-indigo-800">
-                    {complaint.assigned_worker_name} ({complaint.assignedTeam || 'Sanitation Team'})
+                    {complaint.assigned_worker_name} (
+                    {complaint.assignedTeam || "Sanitation Team"})
                   </span>
                 </div>
               )}
             </div>
 
             {/* Photographs */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <p className="text-xs font-bold text-slate-700 mb-1">
+                <p className="mb-1 text-xs font-bold text-slate-700">
                   Submitted Complaint Photograph
                 </p>
                 {complaint.photoUrl && !imgLoadError ? (
@@ -1201,28 +1312,28 @@ export function AuthorityComplaintDetailPage() {
                     src={complaint.photoUrl}
                     alt="Submitted complaint evidence"
                     onError={() => setImgLoadError(true)}
-                    className="w-full h-44 object-cover rounded-xl border border-slate-200"
+                    className="object-cover w-full border h-44 rounded-xl border-slate-200"
                   />
                 ) : (
-                  <div className="w-full h-44 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center justify-center p-4 text-center text-xs text-slate-500">
-                    <ImageOff className="w-6 h-6 text-slate-400 mb-1" />
+                  <div className="flex flex-col items-center justify-center w-full p-4 text-xs text-center border h-44 rounded-xl bg-slate-50 border-slate-200 text-slate-500">
+                    <ImageOff className="w-6 h-6 mb-1 text-slate-400" />
                     <span>
                       {imgLoadError
-                        ? 'Photograph could not be loaded.'
-                        : 'No photograph was attached to this complaint.'}
+                        ? "Photograph could not be loaded."
+                        : "No photograph was attached to this complaint."}
                     </span>
                   </div>
                 )}
               </div>
               {complaint.resolutionPhotoUrl && (
                 <div>
-                  <p className="text-xs font-bold text-emerald-700 mb-1">
+                  <p className="mb-1 text-xs font-bold text-emerald-700">
                     Resolution Photograph (After)
                   </p>
                   <img
                     src={complaint.resolutionPhotoUrl}
                     alt="Resolution evidence"
-                    className="w-full h-44 object-cover rounded-xl border border-emerald-300"
+                    className="object-cover w-full border h-44 rounded-xl border-emerald-300"
                   />
                 </div>
               )}
@@ -1230,7 +1341,7 @@ export function AuthorityComplaintDetailPage() {
           </div>
 
           {/* Right: Interactive Map & Administrative Location Review */}
-          <div className="lg:col-span-6 space-y-4">
+          <div className="space-y-4 lg:col-span-6">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900">
                 Reported Coordinates on Interactive Map
@@ -1258,13 +1369,15 @@ export function AuthorityComplaintDetailPage() {
                 showSingleMarker={true}
               />
             ) : (
-              <div className="p-6 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
-                <div className="flex items-center gap-2 font-bold text-sm">
+              <div className="p-6 space-y-2 text-xs border rounded-2xl bg-amber-50 border-amber-300 text-amber-950">
+                <div className="flex items-center gap-2 text-sm font-bold">
                   <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
                   <span>No Map Coordinates Provided</span>
                 </div>
                 <p className="leading-relaxed">
-                  Location coordinates were not provided. Please review the citizen&apos;s manually entered address: <strong>{complaint.area}</strong>.
+                  Location coordinates were not provided. Please review the
+                  citizen&apos;s manually entered address:{" "}
+                  <strong>{complaint.area}</strong>.
                 </p>
               </div>
             )}
@@ -1272,7 +1385,7 @@ export function AuthorityComplaintDetailPage() {
             {/* Administrative Location Review */}
             <form
               onSubmit={handleSaveLocationReview}
-              className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-3"
+              className="p-4 space-y-3 border rounded-2xl bg-emerald-50/70 border-emerald-200"
             >
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-extrabold text-forest-950 flex items-center gap-1.5">
@@ -1280,11 +1393,11 @@ export function AuthorityComplaintDetailPage() {
                   Administrative Location Review
                 </h4>
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white border border-emerald-300 text-forest-900">
-                  {complaint.location_review_status || 'Not Reviewed'}
+                  {complaint.location_review_status || "Not Reviewed"}
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     Location Review Status
@@ -1292,7 +1405,7 @@ export function AuthorityComplaintDetailPage() {
                   <select
                     value={reviewStatus}
                     onChange={(e) => setReviewStatus(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    className="w-full px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
                   >
                     {LOCATION_REVIEW_STATUSES.map((st) => (
                       <option key={st} value={st}>
@@ -1311,7 +1424,7 @@ export function AuthorityComplaintDetailPage() {
                     value={reviewNote}
                     onChange={(e) => setReviewNote(e.target.value)}
                     placeholder="e.g., Landmark verified / Requesting street clarification"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    className="w-full px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
                   />
                 </div>
               </div>
@@ -1319,7 +1432,8 @@ export function AuthorityComplaintDetailPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 {complaint.location_reviewed_by ? (
                   <span className="text-[11px] text-slate-500">
-                    Reviewed by <strong>{complaint.location_reviewed_by}</strong> on{' '}
+                    Reviewed by{" "}
+                    <strong>{complaint.location_reviewed_by}</strong> on{" "}
                     {new Date(complaint.location_reviewed_at).toLocaleString()}
                   </span>
                 ) : (
@@ -1340,18 +1454,22 @@ export function AuthorityComplaintDetailPage() {
       </div>
 
       {/* Bottom Row: Lifecycle Status Transition Controls + History & Task Assignment */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-6 space-y-6">
-          <div className="bg-white rounded-2xl border border-emerald-100 p-6 shadow-sm space-y-4">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-6">
+          <div className="p-6 space-y-4 bg-white border shadow-sm rounded-2xl border-emerald-100">
             <h3 className="text-base font-extrabold text-slate-900">
               Update Complaint Lifecycle Status
             </h3>
             <p className="text-xs text-slate-500">
-              Current Status: <strong>{getStatusBadgeLabel(complaint.status)}</strong>. Every status transition records an entry in <code>complaint_history</code> and sends an in-app notification to the citizen.
+              Current Status:{" "}
+              <strong>{getStatusBadgeLabel(complaint.status)}</strong>. Every
+              status transition records an entry in{" "}
+              <code>complaint_history</code> and sends an in-app notification to
+              the citizen.
             </p>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block mb-1 text-xs font-bold text-slate-700">
                 Public Update Message (Visible to Citizen in Progress Timeline)
               </label>
               <textarea
@@ -1359,102 +1477,104 @@ export function AuthorityComplaintDetailPage() {
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
                 placeholder="Enter public progress update or resolution summary for the citizen..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
               />
             </div>
 
             <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-1.5">
               <label className="flex items-center gap-1.5 text-xs font-extrabold text-amber-950">
                 <Lock className="w-3.5 h-3.5 text-amber-700" />
-                Internal Administrative Note (Private — Never Visible to Citizens)
+                Internal Administrative Note (Private — Never Visible to
+                Citizens)
               </label>
               <input
                 type="text"
                 value={internalNote}
                 onChange={(e) => setInternalNote(e.target.value)}
                 placeholder="Optional internal audit note for sanitation staff only..."
-                className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs bg-white"
+                className="w-full px-3 py-2 text-xs bg-white border rounded-xl border-amber-300"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Review Explanation (Mandatory if Marking &quot;Not Approved&quot;)
+              <label className="block mb-1 text-xs font-bold text-slate-700">
+                Review Explanation (Mandatory if Marking &quot;Not
+                Approved&quot;)
               </label>
               <input
                 type="text"
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}
                 placeholder="e.g., Duplicate report / Unrelated image / Already serviced"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
               />
             </div>
 
             <div className="flex flex-wrap gap-2 pt-2">
-              {permittedNext.includes('under_review') && (
+              {permittedNext.includes("under_review") && (
                 <button
                   type="button"
-                  onClick={() => handleStatusChange('under_review')}
+                  onClick={() => handleStatusChange("under_review")}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white"
                 >
                   Begin Verification (Under Verification)
                 </button>
               )}
 
-              {permittedNext.includes('verified') && (
+              {permittedNext.includes("verified") && (
                 <button
                   type="button"
-                  onClick={() => handleStatusChange('verified')}
+                  onClick={() => handleStatusChange("verified")}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
                 >
                   Verify Complaint (+10 Green Points)
                 </button>
               )}
 
-              {permittedNext.includes('worker_assigned') && (
+              {permittedNext.includes("worker_assigned") && (
                 <button
                   type="button"
-                  onClick={() => handleStatusChange('worker_assigned')}
+                  onClick={() => handleStatusChange("worker_assigned")}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
                 >
                   Assign Sanitation Worker
                 </button>
               )}
 
-              {permittedNext.includes('in_progress') && (
+              {permittedNext.includes("in_progress") && (
                 <button
                   type="button"
-                  onClick={() => handleStatusChange('in_progress')}
+                  onClick={() => handleStatusChange("in_progress")}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white"
                 >
                   Start Cleaning (In Progress)
                 </button>
               )}
 
-              {permittedNext.includes('resolved') && (
+              {permittedNext.includes("resolved") && (
                 <button
                   type="button"
-                  onClick={() => handleStatusChange('resolved')}
+                  onClick={() => handleStatusChange("resolved")}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
                 >
                   Mark Resolved (+10 Green Points)
                 </button>
               )}
 
-              {permittedNext.includes('rejected') && (
+              {permittedNext.includes("rejected") && (
                 <button
                   type="button"
-                  onClick={() => handleStatusChange('rejected')}
+                  onClick={() => handleStatusChange("rejected")}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white"
                 >
                   Reject with Explanation (Not Approved)
                 </button>
               )}
 
-              {permittedNext.includes('reopened') && (
+              {permittedNext.includes("reopened") && (
                 <button
                   type="button"
-                  onClick={() => handleStatusChange('reopened')}
+                  onClick={() => handleStatusChange("reopened")}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white"
                 >
                   Reopen Complaint
@@ -1466,9 +1586,9 @@ export function AuthorityComplaintDetailPage() {
           {/* Assign Cleaning Task Form (with Specific Worker Selection & Live Availability) */}
           <form
             onSubmit={handleCreateTask}
-            className="bg-white rounded-2xl border border-emerald-100 p-6 shadow-sm space-y-4"
+            className="p-6 space-y-4 bg-white border shadow-sm rounded-2xl border-emerald-100"
           >
-            <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base font-extrabold text-slate-900">
                 Assign Cleaning Task to Worker &amp; Sanitation Squad
               </h3>
@@ -1480,7 +1600,7 @@ export function AuthorityComplaintDetailPage() {
               </Link>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block mb-1 text-xs font-bold text-slate-700">
                 Select Specific Sanitation Worker (Sends Instant Notification)
               </label>
               <select
@@ -1488,40 +1608,45 @@ export function AuthorityComplaintDetailPage() {
                 onChange={(e) => {
                   const wid = e.target.value;
                   setSelectedWorkerId(wid);
-                  const found = approvedWorkersWithAvailability.find((w) => w.id === wid);
+                  const found = approvedWorkersWithAvailability.find(
+                    (w) => w.id === wid,
+                  );
                   if (found?.worker_team) {
                     setSelectedTeam(found.worker_team);
                   }
                 }}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                className="w-full px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
               >
-                <option value="">-- Team-Level Assignment Only (No Specific Worker) --</option>
+                <option value="">
+                  -- Team-Level Assignment Only (No Specific Worker) --
+                </option>
                 {approvedWorkersWithAvailability.map((w) => {
                   const badge =
-                    w.computedAvailability === 'available'
-                      ? '🟢 AVAILABLE'
-                      : w.computedAvailability === 'working'
-                      ? '🔵 WORKING'
-                      : w.computedAvailability === 'off_duty'
-                      ? '🟡 OFF-DUTY'
-                      : '⚪ OFFLINE';
+                    w.computedAvailability === "available"
+                      ? "🟢 AVAILABLE"
+                      : w.computedAvailability === "working"
+                        ? "🔵 WORKING"
+                        : w.computedAvailability === "off_duty"
+                          ? "🟡 OFF-DUTY"
+                          : "⚪ OFFLINE";
                   return (
                     <option key={w.id} value={w.id}>
-                      {badge} — {w.fullName} ({w.worker_code || 'WRK'}) • {w.worker_team} • Area:{' '}
-                      {w.working_area} • Active Tasks: {w.active_workload_count || 0}
+                      {badge} — {w.fullName} ({w.worker_code || "WRK"}) •{" "}
+                      {w.worker_team} • Area: {w.working_area} • Active Tasks:{" "}
+                      {w.active_workload_count || 0}
                     </option>
                   );
                 })}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block mb-1 text-xs font-bold text-slate-700">
                 Assign Sanitation Squad / Team
               </label>
               <select
                 value={selectedTeam}
                 onChange={(e) => setSelectedTeam(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
               >
                 {CLEANING_TEAMS.map((t) => (
                   <option key={t} value={t}>
@@ -1531,14 +1656,14 @@ export function AuthorityComplaintDetailPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block mb-1 text-xs font-bold text-slate-700">
                 Task Instructions
               </label>
               <textarea
                 rows={2}
                 value={taskDesc}
                 onChange={(e) => setTaskDesc(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
               />
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1547,8 +1672,8 @@ export function AuthorityComplaintDetailPage() {
                 className="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
               >
                 {complaint.assigned_worker_user_id
-                  ? 'Update / Reassign Worker & Notify'
-                  : 'Create & Assign Cleaning Task'}
+                  ? "Update / Reassign Worker & Notify"
+                  : "Create & Assign Cleaning Task"}
               </button>
               {linkedTask && (
                 <button
@@ -1564,7 +1689,7 @@ export function AuthorityComplaintDetailPage() {
         </div>
 
         {/* Right: Full Lifecycle Timeline + Internal Admin Notes */}
-        <div className="lg:col-span-6 bg-white rounded-2xl border border-emerald-100 p-6 shadow-sm">
+        <div className="p-6 bg-white border shadow-sm lg:col-span-6 rounded-2xl border-emerald-100">
           <ComplaintProgressTimeline
             complaint={complaint}
             historyEntries={historyEntries}
@@ -1586,18 +1711,18 @@ export function CleaningTaskManagementPage() {
     cancelCleaningTask,
     approvedWorkersWithAvailability,
   } = useApp();
-  const [complaintId, setComplaintId] = useState(complaints[0]?.id || '');
+  const [complaintId, setComplaintId] = useState(complaints[0]?.id || "");
   const [assignedTeam, setAssignedTeam] = useState(CLEANING_TEAMS[0]);
-  const [assignedWorkerUserId, setAssignedWorkerUserId] = useState('');
-  const [description, setDescription] = useState('');
-  const [area, setArea] = useState('Main Bazar Road');
-  const [priority, setPriority] = useState('High');
+  const [assignedWorkerUserId, setAssignedWorkerUserId] = useState("");
+  const [description, setDescription] = useState("");
+  const [area, setArea] = useState("Main Bazar Road");
+  const [priority, setPriority] = useState("High");
   const [remarksMap, setRemarksMap] = useState({});
-  const [taskError, setTaskError] = useState('');
+  const [taskError, setTaskError] = useState("");
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    setTaskError('');
+    setTaskError("");
     if (!description.trim()) return;
     const res = await assignCleaningTask({
       complaintId,
@@ -1611,15 +1736,15 @@ export function CleaningTaskManagementPage() {
       setTaskError(res.error);
       return;
     }
-    setDescription('');
+    setDescription("");
   };
 
   const handleStatusUpdate = async (task, newStatus) => {
-    setTaskError('');
-    if (newStatus === 'Cancelled') {
+    setTaskError("");
+    if (newStatus === "Cancelled") {
       const cancelRes = await cancelCleaningTask(
         task.id,
-        remarksMap[task.id] || 'Task cancelled by Administrator.'
+        remarksMap[task.id] || "Task cancelled by Administrator.",
       );
       if (!cancelRes.success) {
         setTaskError(cancelRes.error);
@@ -1627,7 +1752,9 @@ export function CleaningTaskManagementPage() {
       return;
     }
     const completionRemarks =
-      remarksMap[task.id] !== undefined ? remarksMap[task.id] : task.completionRemarks;
+      remarksMap[task.id] !== undefined
+        ? remarksMap[task.id]
+        : task.completionRemarks;
     const res = await updateCleaningTask(task.id, {
       status: newStatus,
       completionRemarks,
@@ -1652,51 +1779,71 @@ export function CleaningTaskManagementPage() {
       {/* Create Task Form */}
       <form
         onSubmit={handleCreate}
-        className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
+        className="grid items-end grid-cols-1 gap-3 p-5 bg-white border shadow-sm rounded-2xl border-emerald-100 md:grid-cols-6"
       >
         <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">Related Complaint ID</label>
+          <label className="block mb-1 text-xs font-bold text-slate-700">
+            Related Complaint ID
+          </label>
           <select
             value={complaintId}
             onChange={(e) => setComplaintId(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
           >
             <option value="">Standalone Task</option>
             {complaints.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.id} ({c.village_name || c.city_name || c.area.split(',')[0]})
+                {c.id} ({c.village_name || c.city_name || c.area.split(",")[0]})
               </option>
             ))}
           </select>
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">Specific Worker</label>
+          <label className="block mb-1 text-xs font-bold text-slate-700">
+            Specific Worker
+          </label>
           <select
             value={assignedWorkerUserId}
             onChange={(e) => {
               const wid = e.target.value;
               setAssignedWorkerUserId(wid);
-              const found = approvedWorkersWithAvailability.find((w) => w.id === wid);
+              const found = approvedWorkersWithAvailability.find(
+                (w) => w.id === wid,
+              );
               if (found?.worker_team) setAssignedTeam(found.worker_team);
             }}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
           >
             <option value="">Any Team Member</option>
-            {approvedWorkersWithAvailability.map((w) => (
-              <option key={w.id} value={w.id}>
-                [{w.computedAvailability.toUpperCase()}] {w.fullName} ({w.worker_code || 'WRK'})
-              </option>
-            ))}
+
+            {(Array.isArray(approvedWorkersWithAvailability)
+              ? approvedWorkersWithAvailability
+              : []
+            ).map((w) => {
+              const availability =
+                w.computedAvailability?.category ||
+                w.computedAvailability ||
+                "offline";
+
+              return (
+                <option key={w.id} value={w.id}>
+                  [{String(availability).toUpperCase()}]{" "}
+                  {w.fullName || "Worker"} ({w.worker_code || "WRK"})
+                </option>
+              );
+            })}
           </select>
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">Assigned Squad</label>
+          <label className="block mb-1 text-xs font-bold text-slate-700">
+            Assigned Squad
+          </label>
           <select
             value={assignedTeam}
             onChange={(e) => setAssignedTeam(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
           >
             {CLEANING_TEAMS.map((t) => (
               <option key={t} value={t}>
@@ -1707,20 +1854,22 @@ export function CleaningTaskManagementPage() {
         </div>
 
         <div className="md:col-span-2">
-          <label className="block text-xs font-bold text-slate-700 mb-1">Task Description *</label>
+          <label className="block mb-1 text-xs font-bold text-slate-700">
+            Task Description *
+          </label>
           <input
             type="text"
             required
             placeholder="e.g., Desilt drain & apply bleaching powder"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
           />
         </div>
 
         <button
           type="submit"
-          className="py-2 px-4 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
+          className="px-4 py-2 text-xs font-bold text-white rounded-xl bg-forest-800 hover:bg-forest-900"
         >
           + Assign Task
         </button>
@@ -1729,7 +1878,10 @@ export function CleaningTaskManagementPage() {
       {/* Tasks List */}
       <div className="space-y-4">
         {tasks.map((t) => (
-          <div key={t.id} className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-3">
+          <div
+            key={t.id}
+            className="p-5 space-y-3 bg-white border shadow-sm rounded-2xl border-emerald-100"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs font-bold bg-emerald-100 text-forest-900 px-2.5 py-0.5 rounded">
@@ -1751,45 +1903,54 @@ export function CleaningTaskManagementPage() {
               </span>
             </div>
 
-            <h3 className="text-sm font-bold text-slate-900">{t.description}</h3>
+            <h3 className="text-sm font-bold text-slate-900">
+              {t.description}
+            </h3>
             <p className="text-xs text-slate-600">
-              📍 {t.area} • 👥 Assigned Team: <strong>{t.assignedTeam || t.assigned_team}</strong>
+              📍 {t.area} • 👥 Assigned Team:{" "}
+              <strong>{t.assignedTeam || t.assigned_team}</strong>
               {(t.assigned_worker_name || t.assignedWorkerName) && (
                 <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-bold">
                   Worker: {t.assigned_worker_name || t.assignedWorkerName} (
-                  {t.assigned_worker_code || 'WRK'})
+                  {t.assigned_worker_code || "WRK"})
                 </span>
               )}
             </p>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2 items-center">
+            <div className="grid items-center grid-cols-1 gap-3 pt-2 md:grid-cols-12">
               <div className="md:col-span-7">
                 <input
                   type="text"
                   placeholder="Enter mandatory completion remarks before marking Completed..."
-                  value={remarksMap[t.id] !== undefined ? remarksMap[t.id] : t.completionRemarks}
-                  onChange={(e) => setRemarksMap({ ...remarksMap, [t.id]: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  value={
+                    remarksMap[t.id] !== undefined
+                      ? remarksMap[t.id]
+                      : t.completionRemarks
+                  }
+                  onChange={(e) =>
+                    setRemarksMap({ ...remarksMap, [t.id]: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
                 />
               </div>
-              <div className="md:col-span-5 flex flex-wrap gap-2 justify-end">
+              <div className="flex flex-wrap justify-end gap-2 md:col-span-5">
                 <button
                   type="button"
-                  onClick={() => handleStatusUpdate(t, 'In Progress')}
+                  onClick={() => handleStatusUpdate(t, "In Progress")}
                   className="px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-purple-800 hover:bg-purple-200"
                 >
                   In Progress
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleStatusUpdate(t, 'Completed')}
+                  onClick={() => handleStatusUpdate(t, "Completed")}
                   className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700"
                 >
                   Mark Completed &amp; Resolve
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleStatusUpdate(t, 'Cancelled')}
+                  onClick={() => handleStatusUpdate(t, "Cancelled")}
                   className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200"
                 >
                   Cancel
@@ -1805,21 +1966,22 @@ export function CleaningTaskManagementPage() {
 
 /* 23. LOCATION-AWARE WASTE COLLECTION MANAGEMENT PAGE (Requirement 10) */
 export function WasteCollectionManagementPage() {
-  const { schedules, saveSchedule, toggleScheduleActive, deleteSchedule } = useApp();
+  const { schedules, saveSchedule, toggleScheduleActive, deleteSchedule } =
+    useApp();
   const [form, setForm] = useState({
-    id: '',
-    state_name: 'Andhra Pradesh',
-    district_name: 'Guntur',
-    city_or_village: '',
-    locality: '',
-    wasteType: 'Wet Waste',
-    collectionDay: 'Daily (Mon - Sun)',
-    collectionDate: '2026-10-25',
-    scheduledTime: '06:30 AM - 08:00 AM',
+    id: "",
+    state_name: "Andhra Pradesh",
+    district_name: "Guntur",
+    city_or_village: "",
+    locality: "",
+    wasteType: "Wet Waste",
+    collectionDay: "Daily (Mon - Sun)",
+    collectionDate: "2026-10-25",
+    scheduledTime: "06:30 AM - 08:00 AM",
     assignedTeam: CLEANING_TEAMS[0],
-    frequency: 'Daily',
-    instructions: 'Segregate wet and dry waste in separate bins.',
-    nextCollectionDate: 'Tomorrow, 06:30 AM',
+    frequency: "Daily",
+    instructions: "Segregate wet and dry waste in separate bins.",
+    nextCollectionDate: "Tomorrow, 06:30 AM",
     active: true,
   });
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -1829,9 +1991,9 @@ export function WasteCollectionManagementPage() {
     saveSchedule(form);
     setForm({
       ...form,
-      id: '',
-      city_or_village: '',
-      locality: '',
+      id: "",
+      city_or_village: "",
+      locality: "",
     });
   };
 
@@ -1842,18 +2004,25 @@ export function WasteCollectionManagementPage() {
       subtitle="Create, edit, activate/deactivate, or delete waste collection routes for any State, District, City/Village, and Locality."
     >
       {/* Create / Edit Form */}
-      <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-4">
+      <form
+        onSubmit={handleSubmit}
+        className="p-5 space-y-4 bg-white border shadow-sm rounded-2xl border-emerald-100"
+      >
         <h2 className="text-sm font-extrabold text-slate-900">
-          {form.id ? `Editing Schedule ${form.id}` : 'Create New Location-Aware Collection Schedule'}
+          {form.id
+            ? `Editing Schedule ${form.id}`
+            : "Create New Location-Aware Collection Schedule"}
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">State / Union Territory *</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              State / Union Territory *
+            </label>
             <select
               value={form.state_name}
               onChange={(e) => setForm({ ...form, state_name: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             >
               {INDIA_STATES_AND_UTS.map((st) => (
                 <option key={st} value={st}>
@@ -1863,78 +2032,104 @@ export function WasteCollectionManagementPage() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">District</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              District
+            </label>
             <input
               type="text"
               required
               placeholder="e.g., Guntur, Hyderabad, Pune"
               value={form.district_name}
-              onChange={(e) => setForm({ ...form, district_name: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setForm({ ...form, district_name: e.target.value })
+              }
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">City, Town, or Village *</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              City, Town, or Village *
+            </label>
             <input
               type="text"
               required
               placeholder="e.g., Tenali, Pinapadu, Warangal, Mysuru"
               value={form.city_or_village}
-              onChange={(e) => setForm({ ...form, city_or_village: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setForm({ ...form, city_or_village: e.target.value })
+              }
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Locality / Street *</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              Locality / Street *
+            </label>
             <input
               type="text"
               required
               placeholder="e.g., Ward 4 Main Road"
               value={form.locality}
               onChange={(e) => setForm({ ...form, locality: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Waste Category</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              Waste Category
+            </label>
             <select
               value={form.wasteType}
               onChange={(e) => setForm({ ...form, wasteType: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             >
               <option value="Wet Waste">Wet Waste</option>
               <option value="Dry Waste">Dry Waste</option>
               <option value="Mixed Waste">Mixed Waste</option>
-              <option value="General Waste Collection">General Waste Collection</option>
+              <option value="General Waste Collection">
+                General Waste Collection
+              </option>
             </select>
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Collection Date / Days</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              Collection Date / Days
+            </label>
             <input
               type="text"
               value={form.collectionDay}
-              onChange={(e) => setForm({ ...form, collectionDay: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setForm({ ...form, collectionDay: e.target.value })
+              }
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Collection Time</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              Collection Time
+            </label>
             <input
               type="text"
               value={form.scheduledTime}
-              onChange={(e) => setForm({ ...form, scheduledTime: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setForm({ ...form, scheduledTime: e.target.value })
+              }
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Assigned Worker / Squad</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              Assigned Worker / Squad
+            </label>
             <select
               value={form.assignedTeam}
-              onChange={(e) => setForm({ ...form, assignedTeam: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setForm({ ...form, assignedTeam: e.target.value })
+              }
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             >
               {CLEANING_TEAMS.map((t) => (
                 <option key={t} value={t}>
@@ -1945,21 +2140,25 @@ export function WasteCollectionManagementPage() {
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3 items-end">
+        <div className="flex flex-col items-end gap-3 sm:flex-row">
           <div className="flex-1 w-full">
-            <label className="block text-xs font-bold text-slate-700 mb-1">Citizen Instructions</label>
+            <label className="block mb-1 text-xs font-bold text-slate-700">
+              Citizen Instructions
+            </label>
             <input
               type="text"
               value={form.instructions}
-              onChange={(e) => setForm({ ...form, instructions: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setForm({ ...form, instructions: e.target.value })
+              }
+              className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
           </div>
           <button
             type="submit"
             className="py-2.5 px-5 rounded-xl text-xs font-bold bg-forest-800 text-white shrink-0"
           >
-            {form.id ? 'Update Schedule' : '+ Publish Schedule'}
+            {form.id ? "Update Schedule" : "+ Publish Schedule"}
           </button>
         </div>
       </form>
@@ -1969,23 +2168,29 @@ export function WasteCollectionManagementPage() {
         {schedules.map((s) => (
           <div
             key={s.id}
-            className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="flex flex-col justify-between gap-3 p-4 bg-white border shadow-sm rounded-2xl border-emerald-100 sm:flex-row sm:items-center"
           >
             <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-mono text-xs font-bold text-forest-900">{s.id}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs font-bold text-forest-900">
+                  {s.id}
+                </span>
                 <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-forest-800">
                   {s.wasteType}
                 </span>
                 <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700">
-                  {[s.city_or_village, s.district_name, s.state_name].filter(Boolean).join(', ')}
+                  {[s.city_or_village, s.district_name, s.state_name]
+                    .filter(Boolean)
+                    .join(", ")}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                    s.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                    s.active
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-slate-200 text-slate-600"
                   }`}
                 >
-                  {s.active ? 'Active' : 'Inactive'}
+                  {s.active ? "Active" : "Inactive"}
                 </span>
               </div>
               <p className="text-sm font-bold text-slate-900">{s.area}</p>
@@ -2007,7 +2212,7 @@ export function WasteCollectionManagementPage() {
                 onClick={() => toggleScheduleActive(s.id)}
                 className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-900"
               >
-                {s.active ? 'Deactivate' : 'Activate'}
+                {s.active ? "Deactivate" : "Activate"}
               </button>
               {confirmDeleteId === s.id ? (
                 <button
@@ -2048,21 +2253,23 @@ export function CleanlinessMonitoringPage() {
   } = useApp();
 
   const [actForm, setActForm] = useState({
-    title: '',
-    description: '',
-    state_name: 'Andhra Pradesh',
-    district_name: 'Guntur',
-    city_or_village: 'Tenali',
-    date: '2026-11-12',
-    time: '07:00 AM - 09:30 AM',
-    location: 'Main Market Road, Tenali, Andhra Pradesh',
+    title: "",
+    description: "",
+    state_name: "Andhra Pradesh",
+    district_name: "Guntur",
+    city_or_village: "Tenali",
+    date: "2026-11-12",
+    time: "07:00 AM - 09:30 AM",
+    location: "Main Market Road, Tenali, Andhra Pradesh",
     pointsAwarded: 20,
     participationLimit: 50,
   });
 
   // Only plot complaints that genuinely have valid coordinates
   const markers = complaints
-    .filter((c) => isValidCoordinatePair(c.reported_latitude, c.reported_longitude))
+    .filter((c) =>
+      isValidCoordinatePair(c.reported_latitude, c.reported_longitude),
+    )
     .map((c) => ({
       lat: Number(c.reported_latitude),
       lng: Number(c.reported_longitude),
@@ -2074,7 +2281,7 @@ export function CleanlinessMonitoringPage() {
     e.preventDefault();
     if (!actForm.title) return;
     createCleanlinessActivity(actForm);
-    setActForm({ ...actForm, title: '', description: '' });
+    setActForm({ ...actForm, title: "", description: "" });
   };
 
   return (
@@ -2084,46 +2291,54 @@ export function CleanlinessMonitoringPage() {
       subtitle="India-wide geospatial complaint map (showing only verified coordinate reports) and attendance confirmation."
     >
       {/* Interactive Complaint Map */}
-      <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-3">
+      <div className="p-5 space-y-3 bg-white border shadow-sm rounded-2xl border-emerald-100">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-extrabold text-slate-900">
-            Geospatial Sanitation Map ({markers.length} Coordinate-Tagged Reports)
+            Geospatial Sanitation Map ({markers.length} Coordinate-Tagged
+            Reports)
           </h2>
           <span className="text-xs text-slate-500">
-            Reports without coordinates are listed in the table without fabricating map pins.
+            Reports without coordinates are listed in the table without
+            fabricating map pins.
           </span>
         </div>
         <VillageMap markers={markers} height="320px" />
       </div>
 
       {/* Organize Cleanliness Drive & Confirm Attendance */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <form
           onSubmit={handleCreateEvent}
-          className="lg:col-span-5 bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-3"
+          className="p-5 space-y-3 bg-white border shadow-sm lg:col-span-5 rounded-2xl border-emerald-100"
         >
-          <h3 className="text-sm font-extrabold text-slate-900">Schedule New Cleanliness Drive</h3>
+          <h3 className="text-sm font-extrabold text-slate-900">
+            Schedule New Cleanliness Drive
+          </h3>
           <input
             type="text"
             required
             placeholder="Event Title (e.g., Ward 4 Shramdaan)"
             value={actForm.title}
             onChange={(e) => setActForm({ ...actForm, title: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
           />
           <textarea
             rows={2}
             required
             placeholder="Event description & instructions..."
             value={actForm.description}
-            onChange={(e) => setActForm({ ...actForm, description: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            onChange={(e) =>
+              setActForm({ ...actForm, description: e.target.value })
+            }
+            className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
           />
           <div className="grid grid-cols-2 gap-2">
             <select
               value={actForm.state_name}
-              onChange={(e) => setActForm({ ...actForm, state_name: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setActForm({ ...actForm, state_name: e.target.value })
+              }
+              className="px-3 py-2 text-xs border rounded-xl border-slate-200"
             >
               {INDIA_STATES_AND_UTS.map((st) => (
                 <option key={st} value={st}>
@@ -2135,8 +2350,10 @@ export function CleanlinessMonitoringPage() {
               type="text"
               placeholder="City or Village"
               value={actForm.city_or_village}
-              onChange={(e) => setActForm({ ...actForm, city_or_village: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setActForm({ ...actForm, city_or_village: e.target.value })
+              }
+              className="px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -2144,14 +2361,16 @@ export function CleanlinessMonitoringPage() {
               type="date"
               value={actForm.date}
               onChange={(e) => setActForm({ ...actForm, date: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              className="px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
             <input
               type="text"
               placeholder="Meeting Location"
               value={actForm.location}
-              onChange={(e) => setActForm({ ...actForm, location: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              onChange={(e) =>
+                setActForm({ ...actForm, location: e.target.value })
+              }
+              className="px-3 py-2 text-xs border rounded-xl border-slate-200"
             />
           </div>
           <button
@@ -2162,15 +2381,21 @@ export function CleanlinessMonitoringPage() {
           </button>
         </form>
 
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-4">
+        <div className="p-5 space-y-4 bg-white border shadow-sm lg:col-span-7 rounded-2xl border-emerald-100">
           <h3 className="text-sm font-extrabold text-slate-900">
-            Verify Citizen Attendance (Awards +20 Green Points Only After Confirmation)
+            Verify Citizen Attendance (Awards +20 Green Points Only After
+            Confirmation)
           </h3>
           {activities.map((act) => (
-            <div key={act.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+            <div
+              key={act.id}
+              className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2"
+            >
               <div className="flex justify-between text-xs font-bold text-slate-900">
                 <span>{act.title}</span>
-                <span className="text-emerald-700">+{act.pointsAwarded} Pts</span>
+                <span className="text-emerald-700">
+                  +{act.pointsAwarded} Pts
+                </span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {act.participants.map((uid) => {
@@ -2183,7 +2408,9 @@ export function CleanlinessMonitoringPage() {
                     >
                       <span>{u?.fullName || uid}</span>
                       {confirmed ? (
-                        <span className="text-emerald-700 font-bold">✓ Confirmed</span>
+                        <span className="font-bold text-emerald-700">
+                          ✓ Confirmed
+                        </span>
                       ) : (
                         <button
                           type="button"
@@ -2207,16 +2434,13 @@ export function CleanlinessMonitoringPage() {
 
 /* 25. REWARDS MANAGEMENT PAGE */
 export function RewardsManagementPage() {
-  const {
-    redemptions,
-    processRedemptionRequest,
-    saveRewardCatalogItem,
-  } = useApp();
+  const { redemptions, processRedemptionRequest, saveRewardCatalogItem } =
+    useApp();
 
   const [newReward, setNewReward] = useState({
-    title: '',
-    category: 'Eco Utility',
-    description: '',
+    title: "",
+    category: "Eco Utility",
+    description: "",
     pointsCost: 25,
     stock: 20,
   });
@@ -2225,7 +2449,13 @@ export function RewardsManagementPage() {
     e.preventDefault();
     if (!newReward.title) return;
     saveRewardCatalogItem(newReward);
-    setNewReward({ title: '', category: 'Eco Utility', description: '', pointsCost: 25, stock: 20 });
+    setNewReward({
+      title: "",
+      category: "Eco Utility",
+      description: "",
+      pointsCost: 25,
+      stock: 20,
+    });
   };
 
   return (
@@ -2235,31 +2465,45 @@ export function RewardsManagementPage() {
       subtitle="Approve or reject citizen redemption requests (rejected requests automatically refund points) and manage catalog stock."
     >
       {/* Citizen Redemption Requests */}
-      <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-4">
-        <h2 className="text-base font-extrabold text-slate-900">Citizen Reward Redemption Requests</h2>
+      <div className="p-5 space-y-4 bg-white border shadow-sm rounded-2xl border-emerald-100">
+        <h2 className="text-base font-extrabold text-slate-900">
+          Citizen Reward Redemption Requests
+        </h2>
         <div className="space-y-3">
           {redemptions.map((r) => (
             <div
               key={r.id}
-              className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              className="flex flex-col justify-between gap-3 p-4 text-xs border rounded-xl bg-slate-50 border-slate-200/80 sm:flex-row sm:items-center"
             >
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-forest-900">{r.id}</span>
+                  <span className="font-mono font-bold text-forest-900">
+                    {r.id}
+                  </span>
                   <StatusBadge status={r.status} />
-                  <span className="font-bold text-amber-800">{r.pointsCost} Green Points</span>
+                  <span className="font-bold text-amber-800">
+                    {r.pointsCost} Green Points
+                  </span>
                 </div>
                 <p className="text-sm font-bold text-slate-900">
                   {r.rewardTitle} — Requested by {r.userName}
                 </p>
-                <p className="text-slate-500">Requested: {new Date(r.requestedAt).toLocaleString()}</p>
+                <p className="text-slate-500">
+                  Requested: {new Date(r.requestedAt).toLocaleString()}
+                </p>
               </div>
 
-              {r.status !== 'Rejected' && r.status !== 'Delivered / Issued' && (
+              {r.status !== "Rejected" && r.status !== "Delivered / Issued" && (
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => processRedemptionRequest(r.id, 'Approved', 'Approved for collection.')}
+                    onClick={() =>
+                      processRedemptionRequest(
+                        r.id,
+                        "Approved",
+                        "Approved for collection.",
+                      )
+                    }
                     className="px-3 py-1.5 rounded-xl font-bold bg-teal-600 text-white"
                   >
                     Approve
@@ -2267,7 +2511,11 @@ export function RewardsManagementPage() {
                   <button
                     type="button"
                     onClick={() =>
-                      processRedemptionRequest(r.id, 'Delivered / Issued', 'Fulfilled & handed over to citizen.')
+                      processRedemptionRequest(
+                        r.id,
+                        "Delivered / Issued",
+                        "Fulfilled & handed over to citizen.",
+                      )
                     }
                     className="px-3 py-1.5 rounded-xl font-bold bg-emerald-700 text-white"
                   >
@@ -2276,7 +2524,11 @@ export function RewardsManagementPage() {
                   <button
                     type="button"
                     onClick={() =>
-                      processRedemptionRequest(r.id, 'Rejected', 'Stock reserved for upcoming camp; points refunded.')
+                      processRedemptionRequest(
+                        r.id,
+                        "Rejected",
+                        "Stock reserved for upcoming camp; points refunded.",
+                      )
                     }
                     className="px-3 py-1.5 rounded-xl font-bold bg-red-600 text-white"
                   >
@@ -2290,32 +2542,43 @@ export function RewardsManagementPage() {
       </div>
 
       {/* Add / Edit Reward Catalog */}
-      <form onSubmit={handleAddReward} className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-3">
-        <h2 className="text-sm font-extrabold text-slate-900">Add New Reward to Catalog</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+      <form
+        onSubmit={handleAddReward}
+        className="p-5 space-y-3 bg-white border shadow-sm rounded-2xl border-emerald-100"
+      >
+        <h2 className="text-sm font-extrabold text-slate-900">
+          Add New Reward to Catalog
+        </h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
           <input
             type="text"
             required
             placeholder="Reward Title"
             value={newReward.title}
-            onChange={(e) => setNewReward({ ...newReward, title: e.target.value })}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs sm:col-span-2"
+            onChange={(e) =>
+              setNewReward({ ...newReward, title: e.target.value })
+            }
+            className="px-3 py-2 text-xs border rounded-xl border-slate-200 sm:col-span-2"
           />
           <input
             type="number"
             required
             placeholder="Points Cost"
             value={newReward.pointsCost}
-            onChange={(e) => setNewReward({ ...newReward, pointsCost: Number(e.target.value) })}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            onChange={(e) =>
+              setNewReward({ ...newReward, pointsCost: Number(e.target.value) })
+            }
+            className="px-3 py-2 text-xs border rounded-xl border-slate-200"
           />
           <input
             type="number"
             required
             placeholder="Available Stock"
             value={newReward.stock}
-            onChange={(e) => setNewReward({ ...newReward, stock: Number(e.target.value) })}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            onChange={(e) =>
+              setNewReward({ ...newReward, stock: Number(e.target.value) })
+            }
+            className="px-3 py-2 text-xs border rounded-xl border-slate-200"
           />
         </div>
         <div className="flex gap-3">
@@ -2324,12 +2587,14 @@ export function RewardsManagementPage() {
             required
             placeholder="Short description..."
             value={newReward.description}
-            onChange={(e) => setNewReward({ ...newReward, description: e.target.value })}
-            className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            onChange={(e) =>
+              setNewReward({ ...newReward, description: e.target.value })
+            }
+            className="flex-1 px-3 py-2 text-xs border rounded-xl border-slate-200"
           />
           <button
             type="submit"
-            className="px-5 py-2 rounded-xl text-xs font-bold bg-forest-800 text-white"
+            className="px-5 py-2 text-xs font-bold text-white rounded-xl bg-forest-800"
           >
             + Add Reward
           </button>
@@ -2342,69 +2607,77 @@ export function RewardsManagementPage() {
 /* 26. REPORTS AND ANALYTICS PAGE */
 export function ReportsAnalyticsPage() {
   const { complaints, showToast } = useApp();
-  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [categoryFilter, setCategoryFilter] = useState("All");
 
   const filteredComplaints =
-    categoryFilter === 'All' ? complaints : complaints.filter((c) => c.category === categoryFilter);
+    categoryFilter === "All"
+      ? complaints
+      : complaints.filter((c) => c.category === categoryFilter);
 
   const byCategory = COMPLAINT_CATEGORIES.map((cat) => ({
-    name: cat.split(' ')[0],
+    name: cat.split(" ")[0],
     count: filteredComplaints.filter((c) => c.category === cat).length,
   }));
 
   const byStatus = [
-    { key: 'submitted', label: 'Submitted' },
-    { key: 'under_review', label: 'Under Verification' },
-    { key: 'verified', label: 'Verified' },
-    { key: 'worker_assigned', label: 'Worker Assigned' },
-    { key: 'in_progress', label: 'Cleaning In Progress' },
-    { key: 'resolved', label: 'Resolved' },
-    { key: 'reopened', label: 'Reopened' },
-    { key: 'rejected', label: 'Not Approved' },
-  ].map((st) => ({
-    name: st.label,
-    value: filteredComplaints.filter((c) => normalizeComplaintStatus(c.status) === st.key).length,
-  })).filter((item) => item.value > 0);
+    { key: "submitted", label: "Submitted" },
+    { key: "under_review", label: "Under Verification" },
+    { key: "verified", label: "Verified" },
+    { key: "worker_assigned", label: "Worker Assigned" },
+    { key: "in_progress", label: "Cleaning In Progress" },
+    { key: "resolved", label: "Resolved" },
+    { key: "reopened", label: "Reopened" },
+    { key: "rejected", label: "Not Approved" },
+  ]
+    .map((st) => ({
+      name: st.label,
+      value: filteredComplaints.filter(
+        (c) => normalizeComplaintStatus(c.status) === st.key,
+      ).length,
+    }))
+    .filter((item) => item.value > 0);
 
   const monthlyTrends = [
-    { month: 'Jul', reported: 4, resolved: 3, pointsEarned: 60 },
-    { month: 'Aug', reported: 7, resolved: 6, pointsEarned: 110 },
-    { month: 'Sep', reported: 9, resolved: 8, pointsEarned: 145 },
+    { month: "Jul", reported: 4, resolved: 3, pointsEarned: 60 },
+    { month: "Aug", reported: 7, resolved: 6, pointsEarned: 110 },
+    { month: "Sep", reported: 9, resolved: 8, pointsEarned: 145 },
     {
-      month: 'Oct',
+      month: "Oct",
       reported: complaints.length,
-      resolved: complaints.filter((c) => normalizeComplaintStatus(c.status) === 'resolved').length,
+      resolved: complaints.filter(
+        (c) => normalizeComplaintStatus(c.status) === "resolved",
+      ).length,
       pointsEarned: 185,
     },
   ];
 
   const scheduleCompletionData = [
-    { route: 'Andhra Pradesh', completion: 96 },
-    { route: 'Telangana', completion: 92 },
-    { route: 'Karnataka', completion: 95 },
-    { route: 'Maharashtra', completion: 90 },
+    { route: "Andhra Pradesh", completion: 96 },
+    { route: "Telangana", completion: 92 },
+    { route: "Karnataka", completion: 95 },
+    { route: "Maharashtra", completion: 90 },
   ];
 
   const handleExportCsv = () => {
     const headers = [
-      'Complaint ID,Category,State,District,City/Village,Locality,Latitude,Longitude,Capture Method,Location Review,Urgency,Status,Submitted At',
+      "Complaint ID,Category,State,District,City/Village,Locality,Latitude,Longitude,Capture Method,Location Review,Urgency,Status,Submitted At",
     ];
     const rows = filteredComplaints.map(
       (c) =>
-        `"${c.id}","${c.category}","${c.state_name || ''}","${c.district_name || ''}","${
-          c.village_name || c.city_name || ''
-        }","${c.locality || ''}","${c.reported_latitude ?? ''}","${c.reported_longitude ?? ''}","${
-          c.location_capture_method || ''
-        }","${c.location_review_status || ''}","${c.urgency}","${getStatusBadgeLabel(c.status)}","${c.submittedAt}"`
+        `"${c.id}","${c.category}","${c.state_name || ""}","${c.district_name || ""}","${
+          c.village_name || c.city_name || ""
+        }","${c.locality || ""}","${c.reported_latitude ?? ""}","${c.reported_longitude ?? ""}","${
+          c.location_capture_method || ""
+        }","${c.location_review_status || ""}","${c.urgency}","${getStatusBadgeLabel(c.status)}","${c.submittedAt}"`,
     );
-    const csv = [...headers, ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const csv = [...headers, ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
-    a.download = 'CleanVillage_Monthly_Sanitation_Report.csv';
+    a.download = "CleanVillage_Monthly_Sanitation_Report.csv";
     a.click();
-    showToast('Monthly Sanitation Report downloaded as CSV!', 'success');
+    showToast("Monthly Sanitation Report downloaded as CSV!", "success");
   };
 
   return (
@@ -2417,7 +2690,7 @@ export function ReportsAnalyticsPage() {
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+            className="px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
           >
             <option value="All">All Categories</option>
             {COMPLAINT_CATEGORIES.map((c) => (
@@ -2437,9 +2710,11 @@ export function ReportsAnalyticsPage() {
         </div>
       }
     >
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm">
-          <h3 className="text-sm font-extrabold text-slate-900 mb-3">1. Complaints by Category</h3>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="p-5 bg-white border shadow-sm rounded-2xl border-emerald-100">
+          <h3 className="mb-3 text-sm font-extrabold text-slate-900">
+            1. Complaints by Category
+          </h3>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={byCategory}>
@@ -2453,14 +2728,27 @@ export function ReportsAnalyticsPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm">
-          <h3 className="text-sm font-extrabold text-slate-900 mb-3">2. Complaint Status Distribution</h3>
+        <div className="p-5 bg-white border shadow-sm rounded-2xl border-emerald-100">
+          <h3 className="mb-3 text-sm font-extrabold text-slate-900">
+            2. Complaint Status Distribution
+          </h3>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie data={byStatus} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={75} label>
+                <Pie
+                  data={byStatus}
+                  dataKey="value"
+                  nameKey="name"
+                  cx="50%"
+                  cy="50%"
+                  outerRadius={75}
+                  label
+                >
                   {byStatus.map((_, i) => (
-                    <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                    <Cell
+                      key={i}
+                      fill={CHART_COLORS[i % CHART_COLORS.length]}
+                    />
                   ))}
                 </Pie>
                 <Tooltip />
@@ -2470,8 +2758,8 @@ export function ReportsAnalyticsPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm">
-          <h3 className="text-sm font-extrabold text-slate-900 mb-3">
+        <div className="p-5 bg-white border shadow-sm rounded-2xl border-emerald-100">
+          <h3 className="mb-3 text-sm font-extrabold text-slate-900">
             3. Complaints Reported &amp; Resolution Trends by Month
           </h3>
           <div className="h-56">
@@ -2482,15 +2770,27 @@ export function ReportsAnalyticsPage() {
                 <YAxis />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="reported" stroke="#f59e0b" strokeWidth={2.5} name="Reported" />
-                <Line type="monotone" dataKey="resolved" stroke="#16a34a" strokeWidth={2.5} name="Resolved" />
+                <Line
+                  type="monotone"
+                  dataKey="reported"
+                  stroke="#f59e0b"
+                  strokeWidth={2.5}
+                  name="Reported"
+                />
+                <Line
+                  type="monotone"
+                  dataKey="resolved"
+                  stroke="#16a34a"
+                  strokeWidth={2.5}
+                  name="Resolved"
+                />
               </LineChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm">
-          <h3 className="text-sm font-extrabold text-slate-900 mb-3">
+        <div className="p-5 bg-white border shadow-sm rounded-2xl border-emerald-100">
+          <h3 className="mb-3 text-sm font-extrabold text-slate-900">
             4. Route Collection Completion (%) by State
           </h3>
           <div className="h-56">
@@ -2500,7 +2800,12 @@ export function ReportsAnalyticsPage() {
                 <XAxis dataKey="route" tick={{ fontSize: 11 }} />
                 <YAxis domain={[0, 100]} />
                 <Tooltip />
-                <Bar dataKey="completion" fill="#0d9488" radius={[6, 6, 0, 0]} name="Schedule Completion %" />
+                <Bar
+                  dataKey="completion"
+                  fill="#0d9488"
+                  radius={[6, 6, 0, 0]}
+                  name="Schedule Completion %"
+                />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -2520,10 +2825,10 @@ export function UserManagementPage() {
       title="User & Role Management"
       subtitle="View registered citizens and the single authorized administrator."
     >
-      <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs">
+      <div className="p-5 overflow-x-auto bg-white border shadow-sm rounded-2xl border-emerald-100">
+        <table className="w-full text-xs text-left border-collapse">
           <thead>
-            <tr className="border-b border-slate-200 text-slate-500 uppercase">
+            <tr className="uppercase border-b border-slate-200 text-slate-500">
               <th className="py-2.5 px-3">Full Name</th>
               <th className="py-2.5 px-3">Role</th>
               <th className="py-2.5 px-3">Email</th>
@@ -2537,24 +2842,30 @@ export function UserManagementPage() {
               const filed = complaints.filter((c) => c.userId === u.id).length;
               return (
                 <tr key={u.id} className="hover:bg-emerald-50/40">
-                  <td className="py-3 px-3 font-bold text-slate-900">{u.fullName}</td>
-                  <td className="py-3 px-3">
+                  <td className="px-3 py-3 font-bold text-slate-900">
+                    {u.fullName}
+                  </td>
+                  <td className="px-3 py-3">
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        u.role === 'authority'
-                          ? 'bg-amber-100 text-amber-900'
-                          : 'bg-emerald-100 text-forest-900'
+                        u.role === "authority"
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-emerald-100 text-forest-900"
                       }`}
                     >
                       {u.role.toUpperCase()}
                     </span>
                   </td>
-                  <td className="py-3 px-3 text-slate-600">{u.email}</td>
-                  <td className="py-3 px-3 text-slate-600">
+                  <td className="px-3 py-3 text-slate-600">{u.email}</td>
+                  <td className="px-3 py-3 text-slate-600">
                     {u.householdArea} ({u.village})
                   </td>
-                  <td className="py-3 px-3 font-bold text-slate-800">{filed}</td>
-                  <td className="py-3 px-3 font-extrabold text-emerald-700">{u.greenPoints} pts</td>
+                  <td className="px-3 py-3 font-bold text-slate-800">
+                    {filed}
+                  </td>
+                  <td className="px-3 py-3 font-extrabold text-emerald-700">
+                    {u.greenPoints} pts
+                  </td>
                 </tr>
               );
             })}
@@ -2574,12 +2885,13 @@ export function AuthorityNotificationsPage() {
     markAllNotificationsRead,
     clearReadNotifications,
   } = useApp();
-  const [filterMode, setFilterMode] = useState('all');
+  const [filterMode, setFilterMode] = useState("all");
 
   const visibleNotifs = myNotifications.filter((n) => {
     const cat = n.type || n.category;
-    if (filterMode === 'unread') return !n.is_read && !n.read;
-    if (filterMode === 'new_complaint') return cat === 'admin_new_complaint' || cat === 'new_complaint';
+    if (filterMode === "unread") return !n.is_read && !n.read;
+    if (filterMode === "new_complaint")
+      return cat === "admin_new_complaint" || cat === "new_complaint";
     return true;
   });
 
@@ -2592,16 +2904,18 @@ export function AuthorityNotificationsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs">
             {[
-              { id: 'all', label: `All (${myNotifications.length})` },
-              { id: 'unread', label: `Unread (${unreadNotificationCount})` },
-              { id: 'new_complaint', label: 'New Complaints' },
+              { id: "all", label: `All (${myNotifications.length})` },
+              { id: "unread", label: `Unread (${unreadNotificationCount})` },
+              { id: "new_complaint", label: "New Complaints" },
             ].map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setFilterMode(tab.id)}
                 className={`px-2.5 py-1 rounded-lg font-bold transition ${
-                  filterMode === tab.id ? 'bg-forest-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  filterMode === tab.id
+                    ? "bg-forest-800 text-white"
+                    : "text-slate-600 hover:bg-slate-100"
                 }`}
               >
                 {tab.label}
@@ -2630,13 +2944,14 @@ export function AuthorityNotificationsPage() {
       }
     >
       {visibleNotifs.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-emerald-100 p-10 text-center space-y-2 shadow-sm">
-          <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+        <div className="p-10 space-y-2 text-center bg-white border shadow-sm rounded-2xl border-emerald-100">
+          <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-600" />
           <p className="text-sm font-extrabold text-slate-900">
             You&apos;re all caught up! New updates will appear here.
           </p>
           <p className="text-xs text-slate-500">
-            Whenever a citizen submits a new sanitation complaint, an alert will appear here immediately.
+            Whenever a citizen submits a new sanitation complaint, an alert will
+            appear here immediately.
           </p>
         </div>
       ) : (
@@ -2644,23 +2959,32 @@ export function AuthorityNotificationsPage() {
           {visibleNotifs.map((n) => {
             const isRead = Boolean(n.is_read ?? n.read);
             const cat = n.type || n.category;
-            const compId = n.related_complaint_id || n.complaint_id || n.metadata?.complaint_id;
+            const compId =
+              n.related_complaint_id ||
+              n.complaint_id ||
+              n.metadata?.complaint_id;
             const targetPath =
-              n.action_url || n.link || (compId ? `/authority/complaints/${compId}` : '/authority/complaints');
+              n.action_url ||
+              n.link ||
+              (compId
+                ? `/authority/complaints/${compId}`
+                : "/authority/complaints");
 
             return (
               <div
                 key={n.id}
                 className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition ${
-                  isRead ? 'bg-white border-slate-200' : 'bg-amber-50/70 border-amber-300 shadow-sm'
+                  isRead
+                    ? "bg-white border-slate-200"
+                    : "bg-amber-50/70 border-amber-300 shadow-sm"
                 }`}
               >
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
-                      {cat === 'admin_new_complaint' || cat === 'new_complaint'
-                        ? 'Incoming Complaint'
-                        : cat || 'Admin Alert'}
+                      {cat === "admin_new_complaint" || cat === "new_complaint"
+                        ? "Incoming Complaint"
+                        : cat || "Admin Alert"}
                     </span>
                     {compId && (
                       <span className="font-mono text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
@@ -2669,14 +2993,20 @@ export function AuthorityNotificationsPage() {
                     )}
                     <span
                       className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                        isRead ? 'bg-slate-100 text-slate-500' : 'bg-emerald-600 text-white'
+                        isRead
+                          ? "bg-slate-100 text-slate-500"
+                          : "bg-emerald-600 text-white"
                       }`}
                     >
-                      {isRead ? 'Read' : 'Unread'}
+                      {isRead ? "Read" : "Unread"}
                     </span>
                   </div>
-                  <h3 className="text-sm font-bold text-slate-900">{n.title}</h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">{n.message}</p>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {n.title}
+                  </h3>
+                  <p className="text-xs leading-relaxed text-slate-600">
+                    {n.message}
+                  </p>
                   <p className="text-[11px] text-slate-400">
                     {new Date(n.created_at || n.createdAt).toLocaleString()}
                   </p>
@@ -2689,13 +3019,13 @@ export function AuthorityNotificationsPage() {
                     }}
                     className="px-3.5 py-2 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
                   >
-                    {compId ? 'Open Complaint' : 'View'}
+                    {compId ? "Open Complaint" : "View"}
                   </Link>
                   {!isRead && (
                     <button
                       type="button"
                       onClick={() => markNotificationRead(n.id)}
-                      className="px-3 py-2 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+                      className="px-3 py-2 text-xs font-bold bg-white border rounded-xl border-slate-200 text-slate-600 hover:bg-slate-50"
                     >
                       Mark Read
                     </button>
@@ -2723,72 +3053,94 @@ export function WorkerAvailabilityPage() {
     assignCleaningTask,
     manageWorkerAccount,
   } = useApp();
-
-  const [teamFilter, setTeamFilter] = useState('All');
-  const [statusCategoryFilter, setStatusCategoryFilter] = useState('All');
-  const [areaSearch, setAreaSearch] = useState('');
+  const safeApprovedWorkers = Array.isArray(approvedWorkersWithAvailability)
+    ? approvedWorkersWithAvailability
+    : [];
+  const [teamFilter, setTeamFilter] = useState("All");
+  const [statusCategoryFilter, setStatusCategoryFilter] = useState("All");
+  const [areaSearch, setAreaSearch] = useState("");
   const [assignModalWorker, setAssignModalWorker] = useState(null);
-  const [selectedComplaintId, setSelectedComplaintId] = useState('');
-  const [assignInstruction, setAssignInstruction] = useState('');
+  const [selectedComplaintId, setSelectedComplaintId] = useState("");
+  const [assignInstruction, setAssignInstruction] = useState("");
   const [assigning, setAssigning] = useState(false);
 
   const openComplaints = complaints.filter((c) =>
-    ['submitted', 'under_review', 'verified', 'worker_assigned', 'in_progress', 'reopened'].includes(
-      normalizeComplaintStatus(c.status)
-    )
+    [
+      "submitted",
+      "under_review",
+      "verified",
+      "worker_assigned",
+      "in_progress",
+      "reopened",
+    ].includes(normalizeComplaintStatus(c.status)),
   );
 
-  const filteredWorkers = approvedWorkersWithAvailability.filter((w) => {
-    const matchesTeam = teamFilter === 'All' || (w.worker_team || '') === teamFilter;
+  const filteredWorkers = safeApprovedWorkers.filter((w) => {
+    const matchesTeam =
+      teamFilter === "All" || (w.worker_team || "") === teamFilter;
     const matchesCategory =
-      statusCategoryFilter === 'All' || w.computedAvailability === statusCategoryFilter;
-    const searchTarget = `${w.fullName || ''} ${w.worker_code || ''} ${w.working_area || ''} ${
-      w.village || ''
-    } ${w.email || ''} ${w.mobile || ''}`.toLowerCase();
-    const matchesArea = !areaSearch.trim() || searchTarget.includes(areaSearch.toLowerCase());
+      statusCategoryFilter === "All" ||
+      w.computedAvailability === statusCategoryFilter;
+    const searchTarget =
+      `${w.fullName || ""} ${w.worker_code || ""} ${w.working_area || ""} ${
+        w.village || ""
+      } ${w.email || ""} ${w.mobile || ""}`.toLowerCase();
+    const matchesArea =
+      !areaSearch.trim() || searchTarget.includes(areaSearch.toLowerCase());
     return matchesTeam && matchesCategory && matchesArea;
   });
 
-  const availableList = filteredWorkers.filter((w) => w.computedAvailability === 'available');
-  const workingList = filteredWorkers.filter((w) => w.computedAvailability === 'working');
-  const offDutyList = filteredWorkers.filter((w) => w.computedAvailability === 'off_duty');
-  const offlineList = filteredWorkers.filter((w) => w.computedAvailability === 'offline');
+  const availableList = filteredWorkers.filter(
+    (w) => w.computedAvailability === "available",
+  );
+  const workingList = filteredWorkers.filter(
+    (w) => w.computedAvailability === "working",
+  );
+  const offDutyList = filteredWorkers.filter(
+    (w) => w.computedAvailability === "off_duty",
+  );
+  const offlineList = filteredWorkers.filter(
+    (w) => w.computedAvailability === "offline",
+  );
 
   const categories = [
     {
-      key: 'available',
-      title: '1. Available Workers',
-      subtitle: 'On duty, active heartbeat, no active task — ready for immediate dispatch',
-      badgeCls: 'bg-emerald-100 text-emerald-900 border-emerald-300',
-      headerBg: 'bg-emerald-50 border-emerald-200',
-      dotCls: 'bg-emerald-500 animate-pulse',
+      key: "available",
+      title: "1. Available Workers",
+      subtitle:
+        "On duty, active heartbeat, no active task — ready for immediate dispatch",
+      badgeCls: "bg-emerald-100 text-emerald-900 border-emerald-300",
+      headerBg: "bg-emerald-50 border-emerald-200",
+      dotCls: "bg-emerald-500 animate-pulse",
       list: availableList,
     },
     {
-      key: 'working',
-      title: '2. Working Workers',
-      subtitle: 'On duty and currently handling an active complaint cleaning task',
-      badgeCls: 'bg-blue-100 text-blue-900 border-blue-300',
-      headerBg: 'bg-blue-50 border-blue-200',
-      dotCls: 'bg-blue-600 animate-pulse',
+      key: "working",
+      title: "2. Working Workers",
+      subtitle:
+        "On duty and currently handling an active complaint cleaning task",
+      badgeCls: "bg-blue-100 text-blue-900 border-blue-300",
+      headerBg: "bg-blue-50 border-blue-200",
+      dotCls: "bg-blue-600 animate-pulse",
       list: workingList,
     },
     {
-      key: 'off_duty',
-      title: '3. Off-duty Workers',
-      subtitle: 'Logged in or active, explicitly switched to Off-Duty status',
-      badgeCls: 'bg-amber-100 text-amber-950 border-amber-300',
-      headerBg: 'bg-amber-50 border-amber-200',
-      dotCls: 'bg-amber-500',
+      key: "off_duty",
+      title: "3. Off-duty Workers",
+      subtitle: "Logged in or active, explicitly switched to Off-Duty status",
+      badgeCls: "bg-amber-100 text-amber-950 border-amber-300",
+      headerBg: "bg-amber-50 border-amber-200",
+      dotCls: "bg-amber-500",
       list: offDutyList,
     },
     {
-      key: 'offline',
-      title: '4. Offline Workers',
-      subtitle: 'Not logged in or no active heartbeat within threshold (3 minutes)',
-      badgeCls: 'bg-slate-100 text-slate-700 border-slate-300',
-      headerBg: 'bg-slate-100 border-slate-200',
-      dotCls: 'bg-slate-400',
+      key: "offline",
+      title: "4. Offline Workers",
+      subtitle:
+        "Not logged in or no active heartbeat within threshold (3 minutes)",
+      badgeCls: "bg-slate-100 text-slate-700 border-slate-300",
+      headerBg: "bg-slate-100 border-slate-200",
+      dotCls: "bg-slate-400",
       list: offlineList,
     },
   ];
@@ -2805,13 +3157,13 @@ export function WorkerAvailabilityPage() {
         assignedWorkerUserId: assignModalWorker.id,
         description:
           assignInstruction.trim() ||
-          `Clean & sanitize reported ${comp?.category || 'issue'} at ${comp?.area || 'site'}`,
-        area: comp?.area || assignModalWorker.working_area || 'Assigned Area',
-        priority: comp?.urgency || 'High',
+          `Clean & sanitize reported ${comp?.category || "issue"} at ${comp?.area || "site"}`,
+        area: comp?.area || assignModalWorker.working_area || "Assigned Area",
+        priority: comp?.urgency || "High",
       });
       setAssignModalWorker(null);
-      setSelectedComplaintId('');
-      setAssignInstruction('');
+      setSelectedComplaintId("");
+      setAssignInstruction("");
     } finally {
       setAssigning(false);
     }
@@ -2833,50 +3185,70 @@ export function WorkerAvailabilityPage() {
       }
     >
       {/* Top Summary Counters */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="p-4 bg-white border shadow-sm rounded-2xl border-emerald-200">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase text-emerald-800">
               Available Workers
             </span>
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
           </div>
-          <p className="text-3xl font-black text-emerald-700 mt-1">{availableList.length}</p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Ready for immediate assignment</p>
+          <p className="mt-1 text-3xl font-black text-emerald-700">
+            {availableList.length}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Ready for immediate assignment
+          </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-blue-200 p-4 shadow-sm">
+        <div className="p-4 bg-white border border-blue-200 shadow-sm rounded-2xl">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase text-blue-800">Working Workers</span>
+            <span className="text-[11px] font-bold uppercase text-blue-800">
+              Working Workers
+            </span>
             <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
           </div>
-          <p className="text-3xl font-black text-blue-700 mt-1">{workingList.length}</p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Handling active complaint task</p>
+          <p className="mt-1 text-3xl font-black text-blue-700">
+            {workingList.length}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Handling active complaint task
+          </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm">
+        <div className="p-4 bg-white border shadow-sm rounded-2xl border-amber-200">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase text-amber-800">
               Off-duty Workers
             </span>
             <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
           </div>
-          <p className="text-3xl font-black text-amber-700 mt-1">{offDutyList.length}</p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Switched to Off-Duty</p>
+          <p className="mt-1 text-3xl font-black text-amber-700">
+            {offDutyList.length}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Switched to Off-Duty
+          </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div className="p-4 bg-white border shadow-sm rounded-2xl border-slate-200">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase text-slate-600">Offline Workers</span>
+            <span className="text-[11px] font-bold uppercase text-slate-600">
+              Offline Workers
+            </span>
             <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
           </div>
-          <p className="text-3xl font-black text-slate-700 mt-1">{offlineList.length}</p>
-          <p className="text-[11px] text-slate-500 mt-0.5">No recent heartbeat</p>
+          <p className="mt-1 text-3xl font-black text-slate-700">
+            {offlineList.length}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            No recent heartbeat
+          </p>
         </div>
       </div>
 
       {/* Admin Filters: Team, Status Category, Working Area */}
-      <div className="bg-white rounded-2xl border border-emerald-100 p-4 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 p-4 bg-white border shadow-sm rounded-2xl border-emerald-100 sm:grid-cols-3">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
@@ -2884,14 +3256,14 @@ export function WorkerAvailabilityPage() {
             value={areaSearch}
             onChange={(e) => setAreaSearch(e.target.value)}
             placeholder="Filter by working area, name, Worker ID, phone, or email..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs"
+            className="w-full py-2 pr-3 text-xs border pl-9 rounded-xl border-slate-200"
           />
         </div>
 
         <select
           value={teamFilter}
           onChange={(e) => setTeamFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+          className="px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
         >
           <option value="All">All Sanitation Teams</option>
           {CLEANING_TEAMS.map((t) => (
@@ -2904,7 +3276,7 @@ export function WorkerAvailabilityPage() {
         <select
           value={statusCategoryFilter}
           onChange={(e) => setStatusCategoryFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+          className="px-3 py-2 text-xs bg-white border rounded-xl border-slate-200"
         >
           <option value="All">All 4 Availability Categories</option>
           <option value="available">Available Workers Only</option>
@@ -2917,11 +3289,15 @@ export function WorkerAvailabilityPage() {
       {/* 4 Required Availability Category Sections */}
       <div className="space-y-6">
         {categories
-          .filter((cat) => statusCategoryFilter === 'All' || statusCategoryFilter === cat.key)
+          .filter(
+            (cat) =>
+              statusCategoryFilter === "All" ||
+              statusCategoryFilter === cat.key,
+          )
           .map((cat) => (
             <div
               key={cat.key}
-              className="bg-white rounded-2xl border border-emerald-100 overflow-hidden shadow-sm"
+              className="overflow-hidden bg-white border shadow-sm rounded-2xl border-emerald-100"
             >
               <div
                 className={`px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-2 ${cat.headerBg}`}
@@ -2929,53 +3305,60 @@ export function WorkerAvailabilityPage() {
                 <div className="flex items-center gap-2.5">
                   <span className={`w-3 h-3 rounded-full ${cat.dotCls}`} />
                   <div>
-                    <h2 className="text-sm font-extrabold text-slate-900">{cat.title}</h2>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      {cat.title}
+                    </h2>
                     <p className="text-[11px] text-slate-600">{cat.subtitle}</p>
                   </div>
                 </div>
-                <span className={`px-3 py-1 rounded-full text-xs font-extrabold border ${cat.badgeCls}`}>
-                  {cat.list.length} Worker{cat.list.length === 1 ? '' : 's'}
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-extrabold border ${cat.badgeCls}`}
+                >
+                  {cat.list.length} Worker{cat.list.length === 1 ? "" : "s"}
                 </span>
               </div>
 
               {cat.list.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500">
-                  No workers currently in the <strong>{cat.title}</strong> category matching your filters.
+                <div className="p-6 text-xs text-center text-slate-500">
+                  No workers currently in the <strong>{cat.title}</strong>{" "}
+                  category matching your filters.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
+                <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">
                   {cat.list.map((w) => (
                     <div
                       key={w.id}
-                      className="rounded-2xl border border-slate-200/90 p-4 hover:border-emerald-300 transition space-y-3 bg-slate-50/40"
+                      className="p-4 space-y-3 transition border rounded-2xl border-slate-200/90 hover:border-emerald-300 bg-slate-50/40"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <div className="flex items-center gap-2 flex-wrap">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-xs font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-forest-900">
-                              {w.worker_code || 'WRK'}
+                              {w.worker_code || "WRK"}
                             </span>
-                            <h3 className="text-sm font-extrabold text-slate-900">{w.fullName}</h3>
+                            <h3 className="text-sm font-extrabold text-slate-900">
+                              {w.fullName}
+                            </h3>
                           </div>
                           <p className="text-xs text-slate-500 mt-0.5">
-                            {w.email} {w.mobile ? `• ${w.mobile}` : ''}
+                            {w.email} {w.mobile ? `• ${w.mobile}` : ""}
                           </p>
                         </div>
 
                         <span
                           className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border uppercase ${cat.badgeCls}`}
                         >
-                          {w.computedAvailability.replace('_', '-')}
+                          {w.computedAvailability.replace("_", "-")}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-xs bg-white p-3 rounded-xl border border-slate-200/70">
+                      <div className="grid grid-cols-2 gap-2 p-3 text-xs bg-white border rounded-xl border-slate-200/70">
                         <div>
                           <span className="text-[10px] font-bold uppercase text-slate-400 block">
                             Assigned Team
                           </span>
                           <span className="font-bold text-slate-800">
-                            {w.worker_team || 'Unassigned'}
+                            {w.worker_team || "Unassigned"}
                           </span>
                         </div>
                         <div>
@@ -2983,7 +3366,7 @@ export function WorkerAvailabilityPage() {
                             Working Area
                           </span>
                           <span className="font-bold text-slate-800">
-                            {w.working_area || w.village || 'All Wards'}
+                            {w.working_area || w.village || "All Wards"}
                           </span>
                         </div>
                         <div>
@@ -3007,17 +3390,17 @@ export function WorkerAvailabilityPage() {
                           </span>
                           <span className="font-extrabold text-forest-900">
                             {w.active_workload_count || 0} active task
-                            {(w.active_workload_count || 0) === 1 ? '' : 's'}
+                            {(w.active_workload_count || 0) === 1 ? "" : "s"}
                           </span>
                         </div>
                         <div className="col-span-2">
                           <span className="text-[10px] font-bold uppercase text-slate-400 block">
                             Last Active Heartbeat
                           </span>
-                          <span className="text-slate-700 font-medium">
+                          <span className="font-medium text-slate-700">
                             {w.last_active_at
                               ? new Date(w.last_active_at).toLocaleString()
-                              : 'Never connected'}
+                              : "Never connected"}
                           </span>
                         </div>
                       </div>
@@ -3027,7 +3410,7 @@ export function WorkerAvailabilityPage() {
                           type="button"
                           onClick={() => {
                             setAssignModalWorker(w);
-                            setSelectedComplaintId(openComplaints[0]?.id || '');
+                            setSelectedComplaintId(openComplaints[0]?.id || "");
                           }}
                           className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white"
                         >
@@ -3053,10 +3436,10 @@ export function WorkerAvailabilityPage() {
 
       {/* Quick Assign Task Modal */}
       {assignModalWorker && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
           <form
             onSubmit={handleQuickAssign}
-            className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4"
+            className="w-full max-w-lg p-6 space-y-4 bg-white shadow-2xl rounded-3xl"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -3064,7 +3447,8 @@ export function WorkerAvailabilityPage() {
                   Instant Worker Dispatch
                 </span>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  Assign Task to {assignModalWorker.fullName} ({assignModalWorker.worker_code})
+                  Assign Task to {assignModalWorker.fullName} (
+                  {assignModalWorker.worker_code})
                 </h3>
               </div>
               <button
@@ -3077,7 +3461,7 @@ export function WorkerAvailabilityPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block mb-1 text-xs font-bold text-slate-700">
                 Select Complaint to Dispatch *
               </label>
               <select
@@ -3088,14 +3472,15 @@ export function WorkerAvailabilityPage() {
               >
                 {openComplaints.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.id} — {c.category} ({c.area}) [{getStatusBadgeLabel(c.status)}]
+                    {c.id} — {c.category} ({c.area}) [
+                    {getStatusBadgeLabel(c.status)}]
                   </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block mb-1 text-xs font-bold text-slate-700">
                 Field Instructions for Worker
               </label>
               <textarea
@@ -3103,7 +3488,7 @@ export function WorkerAvailabilityPage() {
                 value={assignInstruction}
                 onChange={(e) => setAssignInstruction(e.target.value)}
                 placeholder="Enter specific instructions (worker will receive an instant push & in-app alert)..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
               />
             </div>
 
@@ -3111,16 +3496,16 @@ export function WorkerAvailabilityPage() {
               <button
                 type="button"
                 onClick={() => setAssignModalWorker(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-100 text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={assigning || !selectedComplaintId}
-                className="px-5 py-2 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white disabled:opacity-50"
+                className="px-5 py-2 text-xs font-bold text-white rounded-xl bg-forest-800 hover:bg-forest-900 disabled:opacity-50"
               >
-                {assigning ? 'Dispatching...' : 'Dispatch & Notify Worker'}
+                {assigning ? "Dispatching..." : "Dispatch & Notify Worker"}
               </button>
             </div>
           </form>
@@ -3141,70 +3526,87 @@ export function WorkerManagementPage() {
     sendWorkerPasswordReset,
     computeWorkerAvailability,
   } = useApp();
+  const safeWorkerRegistrationRequests = Array.isArray(
+    workerRegistrationRequests,
+  )
+    ? workerRegistrationRequests
+    : [];
 
+  const safeUsers = Array.isArray(users) ? users : [];
   const [showAddModal, setShowAddModal] = useState(false);
   const [creatingWorker, setCreatingWorker] = useState(false);
-  const [createError, setCreateError] = useState('');
+  const [createError, setCreateError] = useState("");
   const [newWorkerForm, setNewWorkerForm] = useState({
-    fullName: '',
-    email: '',
-    mobile: '',
+    fullName: "",
+    email: "",
+    mobile: "",
     workerCode: `WRK-${Math.floor(200 + Math.random() * 799)}`,
     assignedTeam: CLEANING_TEAMS[0],
-    workingArea: '',
-    village: '',
-    tempPassword: '',
+    workingArea: "",
+    village: "",
+    tempPassword: "",
     activeStatus: true,
   });
 
   const [detailRequest, setDetailRequest] = useState(null);
   const [rejectModalReq, setRejectModalReq] = useState(null);
-  const [rejectionReason, setRejectionReason] = useState('');
+  const [rejectionReason, setRejectionReason] = useState("");
   const [editingWorker, setEditingWorker] = useState(null);
 
-  const pendingRegistrations = workerRegistrationRequests.filter(
-    (r) => r.status === 'pending'
+  const pendingRegistrations = safeWorkerRegistrationRequests.filter(
+    (r) => r.status === "pending",
   );
-  const reviewedRegistrations = workerRegistrationRequests.filter(
-    (r) => r.status !== 'pending'
+  const reviewedRegistrations = safeWorkerRegistrationRequests.filter(
+    (r) => r.status !== "pending",
   );
 
-  const workerAccounts = users.filter(
+  const workerAccounts = safeUsers.filter(
     (u) =>
-      u.role === 'worker' ||
-      u.worker_approval_status === 'approved' ||
-      u.worker_approval_status === 'deactivated'
+      u.role === "worker" ||
+      u.worker_approval_status === "approved" ||
+      u.worker_approval_status === "deactivated",
   );
 
   const handleCreateWorkerSubmit = async (e) => {
     e.preventDefault();
-    setCreateError('');
-    if (!newWorkerForm.email.toLowerCase().endsWith('@gmail.com')) {
-      setCreateError('Please enter a valid @gmail.com email address for the worker.');
+    setCreateError("");
+    if (!newWorkerForm.email.toLowerCase().endsWith("@gmail.com")) {
+      setCreateError(
+        "Please enter a valid @gmail.com email address for the worker.",
+      );
       return;
     }
-    if ((newWorkerForm.tempPassword || '').length < 6) {
-      setCreateError('Temporary password must be at least 6 characters.');
+    if ((newWorkerForm.tempPassword || "").length < 6) {
+      setCreateError("Temporary password must be at least 6 characters.");
       return;
     }
 
     setCreatingWorker(true);
     try {
-      const res = await adminCreateWorker(newWorkerForm);
+      const res = await adminCreateWorker({
+        fullName: newWorkerForm.fullName,
+        email: newWorkerForm.email,
+        mobile: newWorkerForm.mobile,
+        workerCode: newWorkerForm.workerCode,
+        assignedTeam: newWorkerForm.assignedTeam,
+        assignedArea: newWorkerForm.workingArea,
+        password: newWorkerForm.tempPassword,
+        accountActive: newWorkerForm.activeStatus,
+      });
       if (!res.success) {
-        setCreateError(res.error || 'Failed to create worker account.');
+        setCreateError(res.error || "Failed to create worker account.");
         return;
       }
       setShowAddModal(false);
       setNewWorkerForm({
-        fullName: '',
-        email: '',
-        mobile: '',
+        fullName: "",
+        email: "",
+        mobile: "",
         workerCode: `WRK-${Math.floor(200 + Math.random() * 799)}`,
         assignedTeam: CLEANING_TEAMS[0],
-        workingArea: '',
-        village: '',
-        tempPassword: '',
+        workingArea: "",
+        village: "",
+        tempPassword: "",
         activeStatus: true,
       });
     } finally {
@@ -3215,10 +3617,10 @@ export function WorkerManagementPage() {
   const handleApproveRequest = async (req) => {
     const customCode = `WRK-${Math.floor(100 + Math.random() * 899)}`;
     await reviewWorkerRegistration(req.id, {
-      decision: 'approved',
+      decision: "approved",
       workerCode: customCode,
       assignedTeam: req.preferred_team || CLEANING_TEAMS[0],
-      workingArea: req.working_area || req.village || 'Ward 1',
+      workingArea: req.working_area || req.village || "Ward 1",
     });
   };
 
@@ -3226,12 +3628,13 @@ export function WorkerManagementPage() {
     e.preventDefault();
     if (!rejectModalReq) return;
     await reviewWorkerRegistration(rejectModalReq.id, {
-      decision: 'rejected',
+      decision: "rejected",
       rejectionReason:
-        rejectionReason.trim() || 'Registration request was not approved by the Administrator.',
+        rejectionReason.trim() ||
+        "Registration request was not approved by the Administrator.",
     });
     setRejectModalReq(null);
-    setRejectionReason('');
+    setRejectionReason("");
   };
 
   const handleSaveWorkerEdit = async (e) => {
@@ -3263,19 +3666,18 @@ export function WorkerManagementPage() {
           <button
             type="button"
             onClick={() => {
-              setCreateError('');
+              setCreateError("");
               setShowAddModal(true);
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white shadow-sm"
           >
-            <UserPlus className="w-4 h-4" />
-            + Add Worker Account
+            <UserPlus className="w-4 h-4" />+ Add Worker Account
           </button>
         </div>
       }
     >
       {/* MODULE 7.3: PENDING WORKER REGISTRATIONS SECTION */}
-      <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-sm space-y-4">
+      <div className="p-5 space-y-4 bg-white border shadow-sm rounded-2xl border-amber-200">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="text-[11px] font-bold uppercase text-amber-800">
@@ -3285,13 +3687,14 @@ export function WorkerManagementPage() {
               Pending Worker Self-Registrations ({pendingRegistrations.length})
             </h2>
             <p className="text-xs text-slate-500">
-              Self-registered workers cannot access the Worker Dashboard until approved by the Administrator.
+              Self-registered workers cannot access the Worker Dashboard until
+              approved by the Administrator.
             </p>
           </div>
         </div>
 
         {pendingRegistrations.length === 0 ? (
-          <div className="p-6 rounded-xl bg-slate-50 border border-slate-200/70 text-center text-xs text-slate-500">
+          <div className="p-6 text-xs text-center border rounded-xl bg-slate-50 border-slate-200/70 text-slate-500">
             No pending worker registration requests awaiting review.
           </div>
         ) : (
@@ -3299,20 +3702,26 @@ export function WorkerManagementPage() {
             {pendingRegistrations.map((req) => (
               <div
                 key={req.id}
-                className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                className="flex flex-col justify-between gap-4 p-4 border rounded-2xl bg-amber-50/60 border-amber-200 lg:flex-row lg:items-center"
               >
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-200 text-amber-950">
                       Pending Approval
                     </span>
-                    <span className="font-bold text-sm text-slate-900">{req.full_name}</span>
-                    <span className="text-xs text-slate-500">({req.email})</span>
+                    <span className="text-sm font-bold text-slate-900">
+                      {req.full_name}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      ({req.email})
+                    </span>
                   </div>
                   <p className="text-xs text-slate-700">
-                    📞 <strong>Mobile:</strong> {req.mobile || '—'} • 👥{' '}
-                    <strong>Preferred Team:</strong> {req.preferred_team || CLEANING_TEAMS[0]} • 📍{' '}
-                    <strong>Working Area:</strong> {req.working_area || req.village || '—'}
+                    📞 <strong>Mobile:</strong> {req.mobile || "—"} • 👥{" "}
+                    <strong>Preferred Team:</strong>{" "}
+                    {req.preferred_team || CLEANING_TEAMS[0]} • 📍{" "}
+                    <strong>Working Area:</strong>{" "}
+                    {req.working_area || req.village || "—"}
                   </p>
                   <p className="text-[11px] text-slate-400">
                     Submitted: {new Date(req.created_at).toLocaleString()}
@@ -3332,7 +3741,7 @@ export function WorkerManagementPage() {
                     type="button"
                     onClick={() => {
                       setRejectModalReq(req);
-                      setRejectionReason('');
+                      setRejectionReason("");
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white"
                   >
@@ -3342,7 +3751,7 @@ export function WorkerManagementPage() {
                   <button
                     type="button"
                     onClick={() => setDetailRequest(req)}
-                    className="px-3 py-2 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+                    className="px-3 py-2 text-xs font-bold bg-white border rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
                   >
                     View Details
                   </button>
@@ -3354,7 +3763,7 @@ export function WorkerManagementPage() {
       </div>
 
       {/* MODULE 7.1: REGISTERED & ADMIN-CREATED WORKER ACCOUNTS */}
-      <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-4">
+      <div className="p-5 space-y-4 bg-white border shadow-sm rounded-2xl border-emerald-100">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="text-[11px] font-bold uppercase text-emerald-700">
@@ -3367,9 +3776,9 @@ export function WorkerManagementPage() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full text-xs text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 text-slate-500 uppercase">
+              <tr className="uppercase border-b border-slate-200 text-slate-500">
                 <th className="py-2.5 px-3">Worker ID</th>
                 <th className="py-2.5 px-3">Full Name &amp; Contact</th>
                 <th className="py-2.5 px-3">Assigned Team</th>
@@ -3382,52 +3791,55 @@ export function WorkerManagementPage() {
             <tbody className="divide-y divide-slate-100">
               {workerAccounts.map((w) => {
                 const avail = computeWorkerAvailability(w);
+                const availCategory = avail?.category || "offline";
+                const availLabel = avail?.label || "Offline";
                 const isActive =
-                  w.account_active !== false && w.worker_approval_status !== 'deactivated';
+                  w.account_active !== false &&
+                  w.worker_approval_status !== "deactivated";
                 return (
                   <tr key={w.id} className="hover:bg-emerald-50/30">
-                    <td className="py-3 px-3 font-mono font-extrabold text-forest-900">
-                      {w.worker_code || 'WRK'}
+                    <td className="px-3 py-3 font-mono font-extrabold text-forest-900">
+                      {w.worker_code || "WRK"}
                     </td>
-                    <td className="py-3 px-3">
+                    <td className="px-3 py-3">
                       <p className="font-bold text-slate-900">{w.fullName}</p>
                       <p className="text-[11px] text-slate-500">
-                        {w.email} {w.mobile ? `• ${w.mobile}` : ''}
+                        {w.email} {w.mobile ? `• ${w.mobile}` : ""}
                       </p>
                     </td>
-                    <td className="py-3 px-3 font-semibold text-slate-800">
-                      {w.worker_team || '—'}
+                    <td className="px-3 py-3 font-semibold text-slate-800">
+                      {w.worker_team || "—"}
                     </td>
-                    <td className="py-3 px-3 text-slate-600">
-                      {w.working_area || w.village || '—'}
+                    <td className="px-3 py-3 text-slate-600">
+                      {w.working_area || w.village || "—"}
                     </td>
-                    <td className="py-3 px-3">
+                    <td className="px-3 py-3">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                          avail === 'available'
-                            ? 'bg-emerald-100 text-emerald-900'
-                            : avail === 'working'
-                            ? 'bg-blue-100 text-blue-900'
-                            : avail === 'off_duty'
-                            ? 'bg-amber-100 text-amber-900'
-                            : 'bg-slate-100 text-slate-600'
+                          availCategory === "available"
+                            ? "bg-emerald-100 text-emerald-900"
+                            : availCategory === "working"
+                              ? "bg-blue-100 text-blue-900"
+                              : availCategory === "off_duty"
+                                ? "bg-amber-100 text-amber-900"
+                                : "bg-slate-100 text-slate-600"
                         }`}
                       >
-                        {avail.replace('_', '-')}
+                        {availLabel}
                       </span>
                     </td>
-                    <td className="py-3 px-3">
+                    <td className="px-3 py-3">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                           isActive
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-red-50 text-red-700 border border-red-200'
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-red-50 text-red-700 border border-red-200"
                         }`}
                       >
-                        {isActive ? 'Active' : 'Deactivated'}
+                        {isActive ? "Active" : "Deactivated"}
                       </span>
                     </td>
-                    <td className="py-3 px-3 text-right">
+                    <td className="px-3 py-3 text-right">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
@@ -3445,11 +3857,11 @@ export function WorkerManagementPage() {
                           }
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                             isActive
-                              ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
-                              : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
+                              : "bg-emerald-600 text-white hover:bg-emerald-700"
                           }`}
                         >
-                          {isActive ? 'Deactivate' : 'Activate'}
+                          {isActive ? "Deactivate" : "Activate"}
                         </button>
                         <button
                           type="button"
@@ -3471,19 +3883,22 @@ export function WorkerManagementPage() {
 
       {/* Reviewed Registration History */}
       {reviewedRegistrations.length > 0 && (
-        <div className="bg-white rounded-2xl border border-emerald-100 p-5 shadow-sm space-y-3">
+        <div className="p-5 space-y-3 bg-white border shadow-sm rounded-2xl border-emerald-100">
           <h3 className="text-sm font-extrabold text-slate-900">
-            Reviewed Worker Registration History ({reviewedRegistrations.length})
+            Reviewed Worker Registration History ({reviewedRegistrations.length}
+            )
           </h3>
           <div className="space-y-2">
             {reviewedRegistrations.map((req) => (
               <div
                 key={req.id}
-                className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs border rounded-xl bg-slate-50 border-slate-200/80"
               >
                 <div>
-                  <span className="font-bold text-slate-900">{req.full_name}</span> ({req.email}) •{' '}
-                  {req.preferred_team} • {req.working_area}
+                  <span className="font-bold text-slate-900">
+                    {req.full_name}
+                  </span>{" "}
+                  ({req.email}) • {req.preferred_team} • {req.working_area}
                   {req.rejection_reason && (
                     <span className="block text-red-600 text-[11px]">
                       Reason: {req.rejection_reason}
@@ -3492,9 +3907,9 @@ export function WorkerManagementPage() {
                 </div>
                 <span
                   className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                    req.status === 'approved'
-                      ? 'bg-emerald-100 text-emerald-900'
-                      : 'bg-red-100 text-red-800'
+                    req.status === "approved"
+                      ? "bg-emerald-100 text-emerald-900"
+                      : "bg-red-100 text-red-800"
                   }`}
                 >
                   {req.status}
@@ -3507,10 +3922,10 @@ export function WorkerManagementPage() {
 
       {/* ADD WORKER MODAL (Module 7.1) */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-slate-950/75 backdrop-blur-sm">
           <form
             onSubmit={handleCreateWorkerSubmit}
-            className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-4 my-8"
+            className="w-full max-w-xl p-6 my-8 space-y-4 bg-white shadow-2xl rounded-3xl"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -3531,27 +3946,32 @@ export function WorkerManagementPage() {
             </div>
 
             {createError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+              <div className="p-3 text-xs font-bold text-red-700 border border-red-200 rounded-xl bg-red-50">
                 {createError}
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Full Name *</label>
+                <label className="block mb-1 text-xs font-bold text-slate-700">
+                  Full Name *
+                </label>
                 <input
                   type="text"
                   required
                   value={newWorkerForm.fullName}
                   onChange={(e) =>
-                    setNewWorkerForm({ ...newWorkerForm, fullName: e.target.value })
+                    setNewWorkerForm({
+                      ...newWorkerForm,
+                      fullName: e.target.value,
+                    })
                   }
                   placeholder="e.g., Ramesh Babu"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-bold text-slate-700">
                   Worker ID / Code *
                 </label>
                 <input
@@ -3559,48 +3979,64 @@ export function WorkerManagementPage() {
                   required
                   value={newWorkerForm.workerCode}
                   onChange={(e) =>
-                    setNewWorkerForm({ ...newWorkerForm, workerCode: e.target.value })
+                    setNewWorkerForm({
+                      ...newWorkerForm,
+                      workerCode: e.target.value,
+                    })
                   }
                   placeholder="e.g., WRK-205"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+                  className="w-full px-3 py-2 font-mono text-xs border rounded-xl border-slate-200"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-bold text-slate-700">
                   Gmail Address *
                 </label>
                 <input
                   type="email"
                   required
                   value={newWorkerForm.email}
-                  onChange={(e) => setNewWorkerForm({ ...newWorkerForm, email: e.target.value })}
+                  onChange={(e) =>
+                    setNewWorkerForm({
+                      ...newWorkerForm,
+                      email: e.target.value,
+                    })
+                  }
                   placeholder="worker@gmail.com"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-bold text-slate-700">
                   Mobile / Phone Number *
                 </label>
                 <input
                   type="tel"
                   required
                   value={newWorkerForm.mobile}
-                  onChange={(e) => setNewWorkerForm({ ...newWorkerForm, mobile: e.target.value })}
+                  onChange={(e) =>
+                    setNewWorkerForm({
+                      ...newWorkerForm,
+                      mobile: e.target.value,
+                    })
+                  }
                   placeholder="+91 9876543210"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-bold text-slate-700">
                   Assigned Sanitation Team *
                 </label>
                 <select
                   value={newWorkerForm.assignedTeam}
                   onChange={(e) =>
-                    setNewWorkerForm({ ...newWorkerForm, assignedTeam: e.target.value })
+                    setNewWorkerForm({
+                      ...newWorkerForm,
+                      assignedTeam: e.target.value,
+                    })
                   }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
                 >
                   {CLEANING_TEAMS.map((t) => (
                     <option key={t} value={t}>
@@ -3610,7 +4046,7 @@ export function WorkerManagementPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-bold text-slate-700">
                   Working Area / Ward / Zone *
                 </label>
                 <input
@@ -3625,11 +4061,11 @@ export function WorkerManagementPage() {
                     })
                   }
                   placeholder="e.g., Ward 4 Main Bazar, Tenali"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-bold text-slate-700">
                   Temporary Password *
                 </label>
                 <input
@@ -3637,19 +4073,25 @@ export function WorkerManagementPage() {
                   required
                   value={newWorkerForm.tempPassword}
                   onChange={(e) =>
-                    setNewWorkerForm({ ...newWorkerForm, tempPassword: e.target.value })
+                    setNewWorkerForm({
+                      ...newWorkerForm,
+                      tempPassword: e.target.value,
+                    })
                   }
                   placeholder="Min 6 characters"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
                 />
               </div>
               <div className="flex items-center pt-5">
-                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer text-slate-700">
                   <input
                     type="checkbox"
                     checked={newWorkerForm.activeStatus}
                     onChange={(e) =>
-                      setNewWorkerForm({ ...newWorkerForm, activeStatus: e.target.checked })
+                      setNewWorkerForm({
+                        ...newWorkerForm,
+                        activeStatus: e.target.checked,
+                      })
                     }
                     className="rounded text-forest-800"
                   />
@@ -3662,7 +4104,7 @@ export function WorkerManagementPage() {
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-100 text-slate-700"
               >
                 Cancel
               </button>
@@ -3671,7 +4113,9 @@ export function WorkerManagementPage() {
                 disabled={creatingWorker}
                 className="px-5 py-2.5 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 text-white disabled:opacity-50"
               >
-                {creatingWorker ? 'Creating Worker...' : 'Create Approved Worker Account'}
+                {creatingWorker
+                  ? "Creating Worker..."
+                  : "Create Approved Worker Account"}
               </button>
             </div>
           </form>
@@ -3680,8 +4124,8 @@ export function WorkerManagementPage() {
 
       {/* VIEW PENDING REQUEST DETAILS MODAL */}
       {detailRequest && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+          <div className="w-full max-w-md p-6 space-y-4 bg-white shadow-2xl rounded-3xl">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-slate-900">
                 Worker Registration Details
@@ -3694,7 +4138,7 @@ export function WorkerManagementPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-2 text-xs bg-slate-50 p-4 rounded-2xl border border-slate-200">
+            <div className="p-4 space-y-2 text-xs border bg-slate-50 rounded-2xl border-slate-200">
               <div>
                 <strong>Full Name:</strong> {detailRequest.full_name}
               </div>
@@ -3705,16 +4149,18 @@ export function WorkerManagementPage() {
                 <strong>Mobile Number:</strong> {detailRequest.mobile}
               </div>
               <div>
-                <strong>Preferred Sanitation Team:</strong> {detailRequest.preferred_team}
+                <strong>Preferred Sanitation Team:</strong>{" "}
+                {detailRequest.preferred_team}
               </div>
               <div>
-                <strong>Preferred Working Area:</strong> {detailRequest.working_area}
+                <strong>Preferred Working Area:</strong>{" "}
+                {detailRequest.working_area}
               </div>
               <div>
                 <strong>Status:</strong> {detailRequest.status}
               </div>
               <div>
-                <strong>Submitted At:</strong>{' '}
+                <strong>Submitted At:</strong>{" "}
                 {new Date(detailRequest.created_at).toLocaleString()}
               </div>
             </div>
@@ -3725,14 +4171,14 @@ export function WorkerManagementPage() {
                   handleApproveRequest(detailRequest);
                   setDetailRequest(null);
                 }}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white"
+                className="px-4 py-2 text-xs font-bold text-white rounded-xl bg-emerald-600"
               >
                 Approve Now
               </button>
               <button
                 type="button"
                 onClick={() => setDetailRequest(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-100 text-slate-700"
               >
                 Close
               </button>
@@ -3743,16 +4189,16 @@ export function WorkerManagementPage() {
 
       {/* REJECT WORKER MODAL */}
       {rejectModalReq && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
           <form
             onSubmit={handleConfirmReject}
-            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            className="w-full max-w-md p-6 space-y-4 bg-white shadow-2xl rounded-3xl"
           >
             <h3 className="text-base font-extrabold text-slate-900">
               Reject Worker Registration — {rejectModalReq.full_name}
             </h3>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block mb-1 text-xs font-bold text-slate-700">
                 Rejection Explanation (Sent to Applicant) *
               </label>
               <textarea
@@ -3761,20 +4207,20 @@ export function WorkerManagementPage() {
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}
                 placeholder="Provide clear explanation for rejecting this worker registration..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRejectModalReq(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-100 text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-red-600 text-white"
+                className="px-4 py-2 text-xs font-bold text-white bg-red-600 rounded-xl"
               >
                 Confirm Rejection
               </button>
@@ -3785,33 +4231,43 @@ export function WorkerManagementPage() {
 
       {/* EDIT WORKER TEAM / AREA MODAL */}
       {editingWorker && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
           <form
             onSubmit={handleSaveWorkerEdit}
-            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            className="w-full max-w-md p-6 space-y-4 bg-white shadow-2xl rounded-3xl"
           >
             <h3 className="text-base font-extrabold text-slate-900">
               Update Worker Assignment — {editingWorker.fullName}
             </h3>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Worker ID / Code</label>
+              <label className="block mb-1 text-xs font-bold text-slate-700">
+                Worker ID / Code
+              </label>
               <input
                 type="text"
-                value={editingWorker.worker_code || ''}
+                value={editingWorker.worker_code || ""}
                 onChange={(e) =>
-                  setEditingWorker({ ...editingWorker, worker_code: e.target.value })
+                  setEditingWorker({
+                    ...editingWorker,
+                    worker_code: e.target.value,
+                  })
                 }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+                className="w-full px-3 py-2 font-mono text-xs border rounded-xl border-slate-200"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Assigned Team</label>
+              <label className="block mb-1 text-xs font-bold text-slate-700">
+                Assigned Team
+              </label>
               <select
                 value={editingWorker.worker_team || CLEANING_TEAMS[0]}
                 onChange={(e) =>
-                  setEditingWorker({ ...editingWorker, worker_team: e.target.value })
+                  setEditingWorker({
+                    ...editingWorker,
+                    worker_team: e.target.value,
+                  })
                 }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
               >
                 {CLEANING_TEAMS.map((t) => (
                   <option key={t} value={t}>
@@ -3821,27 +4277,32 @@ export function WorkerManagementPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Working Area</label>
+              <label className="block mb-1 text-xs font-bold text-slate-700">
+                Working Area
+              </label>
               <input
                 type="text"
-                value={editingWorker.working_area || ''}
+                value={editingWorker.working_area || ""}
                 onChange={(e) =>
-                  setEditingWorker({ ...editingWorker, working_area: e.target.value })
+                  setEditingWorker({
+                    ...editingWorker,
+                    working_area: e.target.value,
+                  })
                 }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEditingWorker(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-100 text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-forest-800 text-white"
+                className="px-4 py-2 text-xs font-bold text-white rounded-xl bg-forest-800"
               >
                 Save Changes
               </button>
