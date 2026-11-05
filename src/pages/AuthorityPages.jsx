@@ -3590,7 +3590,7 @@ export function WorkerManagementPage() {
         workerCode: newWorkerForm.workerCode,
         assignedTeam: newWorkerForm.assignedTeam,
         assignedArea: newWorkerForm.workingArea,
-        password: newWorkerForm.tempPassword,
+        initialPassword: newWorkerForm.tempPassword,
         accountActive: newWorkerForm.activeStatus,
       });
       if (!res.success) {

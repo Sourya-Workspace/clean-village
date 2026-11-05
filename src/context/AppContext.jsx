@@ -2050,7 +2050,7 @@ export function AppProvider({ children }) {
       workerCode,
       assignedTeam,
       assignedArea,
-      password,
+      initialPassword,
       accountActive = true,
     } = payload;
 
@@ -2058,8 +2058,8 @@ export function AppProvider({ children }) {
     if (
       !fullName?.trim() ||
       !isValidEmail(cleanEmail) ||
-      !password ||
-      password.length < 6
+      !initialPassword ||
+      initialPassword.length < 6
     ) {
       return {
         success: false,
@@ -2083,7 +2083,7 @@ export function AppProvider({ children }) {
             workerCode: finalWorkerCode,
             assignedTeam: (assignedTeam || "General Sanitation Squad").trim(),
             assignedArea: (assignedArea || "All India").trim(),
-            password,
+            initialPassword,
             accountActive,
           },
         },
