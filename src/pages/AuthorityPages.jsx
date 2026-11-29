@@ -357,6 +357,37 @@ function IncomingComplaintCard({
   );
 }
 
+function TaskStatusBadge({ status }) {
+  const normalized = String(status || "Assigned").trim();
+  const styleMap = {
+    Assigned: "bg-amber-100 text-amber-900 border-amber-300",
+    Accepted: "bg-sky-100 text-sky-900 border-sky-300",
+    "In Progress": "bg-purple-100 text-purple-900 border-purple-300",
+    Completed: "bg-emerald-100 text-emerald-900 border-emerald-300",
+    Cancelled: "bg-slate-200 text-slate-700 border-slate-300",
+  };
+  const iconMap = {
+    Assigned: Clock,
+    Accepted: UserCheck,
+    "In Progress": Wrench,
+    Completed: CheckCircle2,
+    Cancelled: XCircle,
+  };
+  const Icon = iconMap[normalized] || Clock;
+  const cls =
+    styleMap[normalized] || "bg-slate-100 text-slate-800 border-slate-300";
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-bold rounded-full border ${cls}`}
+      title={`Task Status: ${normalized}`}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{normalized}</span>
+    </span>
+  );
+}
+
 /* 19. AUTHORITY DASHBOARD */
 export function AuthorityDashboardPage() {
   const {
@@ -381,6 +412,7 @@ export function AuthorityDashboardPage() {
     : [];
   const [adminStateFilter, setAdminStateFilter] = useState("All");
   const [lightboxComplaint, setLightboxComplaint] = useState(null);
+  const [brokenTaskImgMap, setBrokenTaskImgMap] = useState({});
 
   const availableWorkersCount = safeApprovedWorkers.filter(
     (w) => w.computedAvailability === "available",
@@ -395,7 +427,7 @@ export function AuthorityDashboardPage() {
     (w) => w.computedAvailability === "offline",
   ).length;
   const pendingWorkerApprovalsCount = safeWorkerRegistrationRequests.filter(
-    (r) => r.status === "pending",
+    (r) => (r.approval_status || r.status) === "pending",
   ).length;
 
   const visibleComplaints =
@@ -425,6 +457,37 @@ export function AuthorityDashboardPage() {
     (c) => normalizeComplaintStatus(c.status) === "resolved",
   ).length;
   const overdueList = visibleComplaints.filter((c) => isComplaintOverdue(c));
+
+  // Deduplicated Standalone Cleaning Tasks (where complaintId and complaint_id are empty/null)
+  const standaloneTasks = (() => {
+    const seenIds = new Set();
+    const list = [];
+    for (const t of Array.isArray(tasks) ? tasks : []) {
+      if (!t || !t.id || seenIds.has(t.id)) continue;
+      const linkedComplaintId = (t.complaintId || t.complaint_id || "").trim();
+      if (linkedComplaintId) continue;
+      if (
+        adminStateFilter !== "All" &&
+        t.state_name &&
+        t.state_name.toLowerCase() !== adminStateFilter.toLowerCase()
+      ) {
+        continue;
+      }
+      seenIds.add(t.id);
+      list.push(t);
+    }
+    return list;
+  })();
+
+  const standaloneAssignedCount = standaloneTasks.filter(
+    (t) => t.status === "Assigned",
+  ).length;
+  const standaloneInProgressCount = standaloneTasks.filter(
+    (t) => t.status === "Accepted" || t.status === "In Progress",
+  ).length;
+  const standaloneCompletedCount = standaloneTasks.filter(
+    (t) => t.status === "Completed",
+  ).length;
 
   const categoryData = COMPLAINT_CATEGORIES.map((cat) => ({
     name: cat.split(" ")[0],
@@ -686,6 +749,300 @@ export function AuthorityDashboardPage() {
             />
           ))}
         </div>
+      </div>
+
+      {/* STANDALONE & FIELD CLEANING TASKS SECTION */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900">
+              Standalone &amp; Field Cleaning Tasks
+            </h2>
+            <p className="text-xs text-slate-500">
+              Direct sanitation tasks created by the Administrator (not linked
+              to citizen complaints), including worker field execution status,
+              before/after GPS photographs, and completion remarks.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-200">
+              Assigned: {standaloneAssignedCount}
+            </span>
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-900 border border-purple-200">
+              In Progress: {standaloneInProgressCount}
+            </span>
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-900 border border-emerald-200">
+              Completed: {standaloneCompletedCount}
+            </span>
+            <Link
+              to="/authority/tasks"
+              className="px-4 py-2 text-xs font-bold text-white rounded-xl bg-forest-800 hover:bg-forest-900"
+            >
+              View All Cleaning Tasks ({standaloneTasks.length}) →
+            </Link>
+          </div>
+        </div>
+
+        {standaloneTasks.length === 0 ? (
+          <div className="p-6 text-xs text-center bg-white border shadow-sm rounded-2xl border-emerald-100 text-slate-500">
+            No standalone field cleaning tasks found. Use{" "}
+            <Link
+              to="/authority/tasks"
+              className="font-bold text-forest-800 underline"
+            >
+              Cleaning Task Management
+            </Link>{" "}
+            to dispatch a standalone task to a worker or squad.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {standaloneTasks.slice(0, 6).map((t) => {
+              const workerName =
+                t.assignedWorkerName || t.assigned_worker_name || "";
+              const workerCode =
+                t.assignedWorkerCode || t.assigned_worker_code || "WRK";
+              const teamName =
+                t.assignedTeam || t.assigned_team || "Sanitation Squad";
+              const assignedDate = t.assignedAt || t.assigned_at || null;
+              const acknowledgedDate =
+                t.acknowledgedAt || t.acknowledged_at || t.acceptedAt || null;
+              const startedDate = t.startedAt || t.started_at || null;
+              const completedDate = t.completedAt || t.completed_at || null;
+              const remarksText = (
+                t.completionRemarks ||
+                t.completion_remarks ||
+                t.workerNotes ||
+                ""
+              ).trim();
+              const beforeUrl = (
+                t.beforePhotoUrl ||
+                t.before_photo_url ||
+                ""
+              ).trim();
+              const afterUrl = (
+                t.afterPhotoUrl ||
+                t.after_photo_url ||
+                ""
+              ).trim();
+              const showBefore =
+                Boolean(beforeUrl) && !brokenTaskImgMap[`${t.id}-before`];
+              const showAfter =
+                Boolean(afterUrl) && !brokenTaskImgMap[`${t.id}-after`];
+              const rawLat = t.reported_latitude ?? t.reportedLatitude ?? null;
+              const rawLng = t.reported_longitude ?? t.reportedLongitude ?? null;
+              const hasTaskGps = isValidCoordinatePair(rawLat, rawLng);
+              const taskMapUrl = hasTaskGps
+                ? `https://www.openstreetmap.org/?mlat=${rawLat}&mlon=${rawLng}#map=16/${rawLat}/${rawLng}`
+                : null;
+
+              return (
+                <div
+                  key={t.id}
+                  className="p-5 space-y-3.5 bg-white border shadow-sm rounded-2xl border-emerald-100 hover:border-emerald-300 transition"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-extrabold bg-emerald-100 text-forest-900 px-2.5 py-0.5 rounded">
+                        {t.id}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-stone-100 text-stone-700 border border-stone-200">
+                        Standalone Task
+                      </span>
+                      <TaskStatusBadge status={t.status} />
+                      <PriorityBadge priority={t.priority} />
+                    </div>
+                    {assignedDate && (
+                      <span className="text-[11px] text-slate-500">
+                        Assigned: {new Date(assignedDate).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900">
+                      {t.description}
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-600">
+                      📍 <strong>Location:</strong> {t.area || "Assigned Ward"}{" "}
+                      • 👥 <strong>Team:</strong> {teamName}
+                      {workerName && (
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-bold">
+                          Worker: {workerName} ({workerCode})
+                        </span>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Assigned Date
+                      </span>
+                      <span className="font-semibold text-slate-800">
+                        {assignedDate
+                          ? new Date(assignedDate).toLocaleString()
+                          : "—"}
+                      </span>
+                    </div>
+                    {acknowledgedDate && (
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                          Acknowledged At
+                        </span>
+                        <span className="font-semibold text-sky-900">
+                          {new Date(acknowledgedDate).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                    {startedDate && (
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                          Started Date
+                        </span>
+                        <span className="font-semibold text-purple-900">
+                          {new Date(startedDate).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                    {completedDate && (
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                          Completed Date
+                        </span>
+                        <span className="font-bold text-emerald-800">
+                          {new Date(completedDate).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                    {hasTaskGps && (
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                          Field GPS Coordinates
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-emerald-800">
+                            {Number(rawLat).toFixed(5)}°N,{" "}
+                            {Number(rawLng).toFixed(5)}°E
+                          </span>
+                          {taskMapUrl && (
+                            <a
+                              href={taskMapUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-0.5 text-[11px] font-bold text-forest-800 underline"
+                            >
+                              Map
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {remarksText && (
+                    <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs">
+                      <span className="text-[10px] font-bold uppercase text-emerald-800 block">
+                        Worker Field &amp; Completion Remarks
+                      </span>
+                      <p className="mt-0.5 font-medium text-slate-800">
+                        {remarksText}
+                      </p>
+                    </div>
+                  )}
+
+                  {(showBefore || showAfter) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      {showBefore && (
+                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                            <span>Before Work Photo</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxComplaint({
+                                  id: t.id,
+                                  title: `${t.description} — Before Work Photo`,
+                                  photoUrl: beforeUrl,
+                                  description: remarksText || t.area,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-forest-800 hover:underline"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Preview
+                            </button>
+                          </div>
+                          <img
+                            src={beforeUrl}
+                            alt={`Before work for ${t.id}`}
+                            onError={() =>
+                              setBrokenTaskImgMap((prev) => ({
+                                ...prev,
+                                [`${t.id}-before`]: true,
+                              }))
+                            }
+                            onClick={() =>
+                              setLightboxComplaint({
+                                id: t.id,
+                                title: `${t.description} — Before Work Photo`,
+                                photoUrl: beforeUrl,
+                                description: remarksText || t.area,
+                              })
+                            }
+                            className="w-full h-40 object-cover rounded-lg border border-slate-200 cursor-pointer"
+                          />
+                        </div>
+                      )}
+
+                      {showAfter && (
+                        <div className="p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900">
+                            <span>After Work Photo (Completion Evidence)</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxComplaint({
+                                  id: t.id,
+                                  title: `${t.description} — After Work Photo`,
+                                  photoUrl: afterUrl,
+                                  description: remarksText || t.area,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-forest-800 hover:underline"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Preview
+                            </button>
+                          </div>
+                          <img
+                            src={afterUrl}
+                            alt={`After work for ${t.id}`}
+                            onError={() =>
+                              setBrokenTaskImgMap((prev) => ({
+                                ...prev,
+                                [`${t.id}-after`]: true,
+                              }))
+                            }
+                            onClick={() =>
+                              setLightboxComplaint({
+                                id: t.id,
+                                title: `${t.description} — After Work Photo`,
+                                photoUrl: afterUrl,
+                                description: remarksText || t.area,
+                              })
+                            }
+                            className="w-full h-40 object-cover rounded-lg border border-emerald-300 cursor-pointer"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Photograph Lightbox Modal */}
@@ -985,6 +1342,7 @@ export function AuthorityComplaintDetailPage() {
     assignCleaningTask,
     cancelCleaningTask,
     approvedWorkersWithAvailability,
+    workerRegistrationRequests,
     tasks,
   } = useApp();
   const safeApprovedWorkers = Array.isArray(approvedWorkersWithAvailability)
@@ -1059,31 +1417,40 @@ export function AuthorityComplaintDetailPage() {
 
   const handleStatusChange = async (newStatus) => {
     setActionError("");
-    if (newStatus === "worker_assigned" && selectedWorkerId) {
-      const assignRes = await assignCleaningTask({
-        complaintId: complaint.id,
-        assignedTeam: selectedTeam,
-        assignedWorkerUserId: selectedWorkerId,
-        description: taskDesc,
-        area: complaint.area,
-        priority: complaint.urgency,
-      });
-      if (!assignRes.success) {
-        setActionError(assignRes.error);
+    try {
+      if (newStatus === "worker_assigned" && selectedWorkerId) {
+        const assignRes = await assignCleaningTask({
+          complaintId: complaint.id,
+          assignedTeam: selectedTeam,
+          assignedWorkerId: selectedWorkerId,
+          assignedWorkerUserId: selectedWorkerId,
+          description: taskDesc,
+          area: complaint.area,
+          priority: complaint.urgency,
+        });
+        if (!assignRes || !assignRes.success) {
+          setActionError(
+            assignRes?.error || "Failed to assign cleaning task.",
+          );
+        }
+        return;
       }
-      return;
-    }
-    const res = await updateComplaintStatus(complaint.id, {
-      newStatus,
-      remarks,
-      internalNote,
-      rejectionReason,
-      assignedTeam: selectedTeam,
-    });
-    if (!res.success) {
-      setActionError(res.error);
-    } else {
-      setInternalNote("");
+      const res = await updateComplaintStatus(complaint.id, {
+        newStatus,
+        remarks,
+        internalNote,
+        rejectionReason,
+        assignedTeam: selectedTeam,
+      });
+      if (!res || !res.success) {
+        setActionError(res?.error || "Failed to update complaint status.");
+      } else {
+        setInternalNote("");
+      }
+    } catch (err) {
+      setActionError(
+        err?.message || "An unexpected error occurred during status update.",
+      );
     }
   };
 
@@ -1102,16 +1469,23 @@ export function AuthorityComplaintDetailPage() {
   const handleCreateTask = async (e) => {
     e.preventDefault();
     setActionError("");
-    const res = await assignCleaningTask({
-      complaintId: complaint.id,
-      assignedTeam: selectedTeam,
-      assignedWorkerUserId: selectedWorkerId || null,
-      description: taskDesc,
-      area: complaint.area,
-      priority: complaint.urgency,
-    });
-    if (!res.success) {
-      setActionError(res.error);
+    try {
+      const res = await assignCleaningTask({
+        complaintId: complaint.id,
+        assignedTeam: selectedTeam,
+        assignedWorkerId: selectedWorkerId || null,
+        assignedWorkerUserId: selectedWorkerId || null,
+        description: taskDesc,
+        area: complaint.area,
+        priority: complaint.urgency,
+      });
+      if (!res || !res.success) {
+        setActionError(res?.error || "Failed to assign cleaning task.");
+      }
+    } catch (err) {
+      setActionError(
+        err?.message || "An unexpected error occurred while assigning task.",
+      );
     }
   };
 
@@ -1527,7 +1901,7 @@ export function AuthorityComplaintDetailPage() {
                   onClick={() => handleStatusChange("verified")}
                   className="px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
                 >
-                  Verify Complaint (+10 Green Points)
+                  Verify Complaint
                 </button>
               )}
 
@@ -1608,7 +1982,7 @@ export function AuthorityComplaintDetailPage() {
                 onChange={(e) => {
                   const wid = e.target.value;
                   setSelectedWorkerId(wid);
-                  const found = approvedWorkersWithAvailability.find(
+                  const found = safeApprovedWorkers.find(
                     (w) => w.id === wid,
                   );
                   if (found?.worker_team) {
@@ -1620,7 +1994,7 @@ export function AuthorityComplaintDetailPage() {
                 <option value="">
                   -- Team-Level Assignment Only (No Specific Worker) --
                 </option>
-                {approvedWorkersWithAvailability.map((w) => {
+                {safeApprovedWorkers.map((w) => {
                   const badge =
                     w.computedAvailability === "available"
                       ? "🟢 AVAILABLE"
@@ -1719,24 +2093,54 @@ export function CleaningTaskManagementPage() {
   const [priority, setPriority] = useState("High");
   const [remarksMap, setRemarksMap] = useState({});
   const [taskError, setTaskError] = useState("");
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
+  const [brokenPhotoMap, setBrokenPhotoMap] = useState({});
+
+  const uniqueTasks = (() => {
+    const seenIds = new Set();
+    const list = [];
+    for (const t of Array.isArray(tasks) ? tasks : []) {
+      if (!t || !t.id || seenIds.has(t.id)) continue;
+      seenIds.add(t.id);
+      list.push(t);
+    }
+    return list;
+  })();
+
+  const taskAssignedCount = uniqueTasks.filter(
+    (t) => t.status === "Assigned",
+  ).length;
+  const taskInProgressCount = uniqueTasks.filter(
+    (t) => t.status === "Accepted" || t.status === "In Progress",
+  ).length;
+  const taskCompletedCount = uniqueTasks.filter(
+    (t) => t.status === "Completed",
+  ).length;
 
   const handleCreate = async (e) => {
     e.preventDefault();
     setTaskError("");
     if (!description.trim()) return;
-    const res = await assignCleaningTask({
-      complaintId,
-      assignedTeam,
-      assignedWorkerUserId: assignedWorkerUserId || null,
-      description,
-      area,
-      priority,
-    });
-    if (!res.success) {
-      setTaskError(res.error);
-      return;
+    try {
+      const res = await assignCleaningTask({
+        complaintId,
+        assignedTeam,
+        assignedWorkerId: assignedWorkerUserId || null,
+        assignedWorkerUserId: assignedWorkerUserId || null,
+        description,
+        area,
+        priority,
+      });
+      if (!res || !res.success) {
+        setTaskError(res?.error || "Failed to create cleaning task.");
+        return;
+      }
+      setDescription("");
+    } catch (err) {
+      setTaskError(
+        err?.message || "An unexpected error occurred while creating the task.",
+      );
     }
-    setDescription("");
   };
 
   const handleStatusUpdate = async (task, newStatus) => {
@@ -1875,91 +2279,395 @@ export function CleaningTaskManagementPage() {
         </button>
       </form>
 
+      {/* Cleaning Task Status Summary Counters */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-white border shadow-sm rounded-2xl border-emerald-100">
+        <span className="text-xs font-extrabold text-slate-900">
+          Cleaning Tasks Overview ({uniqueTasks.length} Total):
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-200">
+            Assigned: {taskAssignedCount}
+          </span>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-900 border border-purple-200">
+            In Progress: {taskInProgressCount}
+          </span>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-900 border border-emerald-200">
+            Completed: {taskCompletedCount}
+          </span>
+        </div>
+      </div>
+
       {/* Tasks List */}
       <div className="space-y-4">
-        {tasks.map((t) => (
-          <div
-            key={t.id}
-            className="p-5 space-y-3 bg-white border shadow-sm rounded-2xl border-emerald-100"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-bold bg-emerald-100 text-forest-900 px-2.5 py-0.5 rounded">
-                  {t.id}
+        {uniqueTasks.map((t) => {
+          const linkedComplaintId = (
+            t.complaintId ||
+            t.complaint_id ||
+            ""
+          ).trim();
+          const isStandalone = !linkedComplaintId;
+          const isCompleted = t.status === "Completed";
+          const isCancelled = t.status === "Cancelled";
+          const workerName =
+            t.assigned_worker_name || t.assignedWorkerName || "";
+          const workerCode =
+            t.assigned_worker_code || t.assignedWorkerCode || "WRK";
+          const assignedAt = t.assignedAt || t.assigned_at || null;
+          const acknowledgedAt =
+            t.acknowledgedAt || t.acknowledged_at || t.acceptedAt || null;
+          const startedAt = t.startedAt || t.started_at || null;
+          const completedAt = t.completedAt || t.completed_at || null;
+          const completionRemarksText = (
+            t.completionRemarks ||
+            t.completion_remarks ||
+            t.workerNotes ||
+            ""
+          ).trim();
+          const beforeUrl = (
+            t.beforePhotoUrl ||
+            t.before_photo_url ||
+            ""
+          ).trim();
+          const afterUrl = (t.afterPhotoUrl || t.after_photo_url || "").trim();
+          const showBefore =
+            Boolean(beforeUrl) && !brokenPhotoMap[`${t.id}-before`];
+          const showAfter =
+            Boolean(afterUrl) && !brokenPhotoMap[`${t.id}-after`];
+          const rawLat = t.reported_latitude ?? t.reportedLatitude ?? null;
+          const rawLng = t.reported_longitude ?? t.reportedLongitude ?? null;
+          const hasValidCoords = isValidCoordinatePair(rawLat, rawLng);
+          const externalMapUrl = hasValidCoords
+            ? `https://www.openstreetmap.org/?mlat=${rawLat}&mlon=${rawLng}#map=16/${rawLat}/${rawLng}`
+            : null;
+
+          return (
+            <div
+              key={t.id}
+              className="p-5 space-y-3 bg-white border shadow-sm rounded-2xl border-emerald-100"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-bold bg-emerald-100 text-forest-900 px-2.5 py-0.5 rounded">
+                    {t.id}
+                  </span>
+                  {linkedComplaintId ? (
+                    <Link
+                      to={`/authority/complaints/${linkedComplaintId}`}
+                      className="text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded hover:underline"
+                    >
+                      Linked: {linkedComplaintId}
+                    </Link>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-stone-100 text-stone-700 border border-stone-200">
+                      Standalone Task
+                    </span>
+                  )}
+                  <TaskStatusBadge status={t.status} />
+                  <PriorityBadge priority={t.priority} />
+                </div>
+                <span className="text-xs text-slate-500">
+                  Target Date:{" "}
+                  {t.targetDate
+                    ? new Date(t.targetDate).toLocaleDateString()
+                    : "—"}
                 </span>
-                {t.complaintId && (
-                  <Link
-                    to={`/authority/complaints/${t.complaintId}`}
-                    className="text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded hover:underline"
-                  >
-                    Linked: {t.complaintId}
-                  </Link>
+              </div>
+
+              <h3 className="text-sm font-bold text-slate-900">
+                {t.description}
+              </h3>
+              <p className="text-xs text-slate-600">
+                📍 {t.area} • 👥 Assigned Team:{" "}
+                <strong>{t.assignedTeam || t.assigned_team}</strong>
+                {workerName && (
+                  <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-bold">
+                    Worker: {workerName} ({workerCode})
+                  </span>
                 )}
-                <StatusBadge status={t.status} />
-                <PriorityBadge priority={t.priority} />
-              </div>
-              <span className="text-xs text-slate-500">
-                Target Date: {new Date(t.targetDate).toLocaleDateString()}
-              </span>
-            </div>
+              </p>
 
-            <h3 className="text-sm font-bold text-slate-900">
-              {t.description}
-            </h3>
-            <p className="text-xs text-slate-600">
-              📍 {t.area} • 👥 Assigned Team:{" "}
-              <strong>{t.assignedTeam || t.assigned_team}</strong>
-              {(t.assigned_worker_name || t.assignedWorkerName) && (
-                <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-bold">
-                  Worker: {t.assigned_worker_name || t.assignedWorkerName} (
-                  {t.assigned_worker_code || "WRK"})
-                </span>
+              {/* Execution Timestamps & GPS Metadata */}
+              {(assignedAt ||
+                acknowledgedAt ||
+                startedAt ||
+                completedAt ||
+                hasValidCoords) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                  {assignedAt && (
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Assigned
+                      </span>
+                      <span className="font-semibold text-slate-800">
+                        {new Date(assignedAt).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                  {acknowledgedAt && (
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Acknowledged
+                      </span>
+                      <span className="font-semibold text-sky-900">
+                        {new Date(acknowledgedAt).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                  {startedAt && (
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Started
+                      </span>
+                      <span className="font-semibold text-purple-900">
+                        {new Date(startedAt).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                  {completedAt && (
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Completed
+                      </span>
+                      <span className="font-bold text-emerald-800">
+                        {new Date(completedAt).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                  {hasValidCoords && (
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        GPS Coordinates
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-emerald-800">
+                          {Number(rawLat).toFixed(5)}°N,{" "}
+                          {Number(rawLng).toFixed(5)}°E
+                        </span>
+                        {externalMapUrl && (
+                          <a
+                            href={externalMapUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 text-[11px] font-bold text-forest-800 underline"
+                          >
+                            Map
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
-            </p>
 
-            <div className="grid items-center grid-cols-1 gap-3 pt-2 md:grid-cols-12">
-              <div className="md:col-span-7">
-                <input
-                  type="text"
-                  placeholder="Enter mandatory completion remarks before marking Completed..."
-                  value={
-                    remarksMap[t.id] !== undefined
-                      ? remarksMap[t.id]
-                      : t.completionRemarks
-                  }
-                  onChange={(e) =>
-                    setRemarksMap({ ...remarksMap, [t.id]: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
-                />
-              </div>
-              <div className="flex flex-wrap justify-end gap-2 md:col-span-5">
-                <button
-                  type="button"
-                  onClick={() => handleStatusUpdate(t, "In Progress")}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-purple-800 hover:bg-purple-200"
-                >
-                  In Progress
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleStatusUpdate(t, "Completed")}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700"
-                >
-                  Mark Completed &amp; Resolve
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleStatusUpdate(t, "Cancelled")}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200"
-                >
-                  Cancel
-                </button>
-              </div>
+              {/* Completion Remarks */}
+              {completionRemarksText && (
+                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs">
+                  <span className="text-[10px] font-bold uppercase text-emerald-800 block">
+                    Completion Remarks
+                  </span>
+                  <p className="mt-0.5 font-medium text-slate-800">
+                    {completionRemarksText}
+                  </p>
+                </div>
+              )}
+
+              {/* Before & After Work Photos */}
+              {(showBefore || showAfter) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  {showBefore && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                        <span>Before Work Photo</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxPhoto({
+                              id: t.id,
+                              title: `${t.description} — Before Work Photo`,
+                              photoUrl: beforeUrl,
+                              description: completionRemarksText || t.area,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-forest-800 hover:underline"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Preview
+                        </button>
+                      </div>
+                      <img
+                        src={beforeUrl}
+                        alt={`Before work for ${t.id}`}
+                        onError={() =>
+                          setBrokenPhotoMap((prev) => ({
+                            ...prev,
+                            [`${t.id}-before`]: true,
+                          }))
+                        }
+                        onClick={() =>
+                          setLightboxPhoto({
+                            id: t.id,
+                            title: `${t.description} — Before Work Photo`,
+                            photoUrl: beforeUrl,
+                            description: completionRemarksText || t.area,
+                          })
+                        }
+                        className="w-full h-40 object-cover rounded-lg border border-slate-200 cursor-pointer"
+                      />
+                    </div>
+                  )}
+
+                  {showAfter && (
+                    <div className="p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900">
+                        <span>After Work Photo</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxPhoto({
+                              id: t.id,
+                              title: `${t.description} — After Work Photo`,
+                              photoUrl: afterUrl,
+                              description: completionRemarksText || t.area,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-forest-800 hover:underline"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Preview
+                        </button>
+                      </div>
+                      <img
+                        src={afterUrl}
+                        alt={`After work for ${t.id}`}
+                        onError={() =>
+                          setBrokenPhotoMap((prev) => ({
+                            ...prev,
+                            [`${t.id}-after`]: true,
+                          }))
+                        }
+                        onClick={() =>
+                          setLightboxPhoto({
+                            id: t.id,
+                            title: `${t.description} — After Work Photo`,
+                            photoUrl: afterUrl,
+                            description: completionRemarksText || t.area,
+                          })
+                        }
+                        className="w-full h-40 object-cover rounded-lg border border-emerald-300 cursor-pointer"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Read-Only Summary for Completed/Cancelled Tasks vs Eligible Actions for Active Tasks */}
+              {isCompleted ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                  <div className="flex items-center gap-2 font-bold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>
+                      Task Completed
+                      {completedAt
+                        ? ` on ${new Date(completedAt).toLocaleString()}`
+                        : ""}
+                      {workerName ? ` by ${workerName} (${workerCode})` : ""}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    Read-only completed record
+                  </span>
+                </div>
+              ) : isCancelled ? (
+                <div className="flex items-center gap-2 p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-600">
+                  <XCircle className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>Task Cancelled</span>
+                </div>
+              ) : (
+                <div className="grid items-center grid-cols-1 gap-3 pt-2 md:grid-cols-12">
+                  <div className="md:col-span-7">
+                    <input
+                      type="text"
+                      placeholder="Enter mandatory completion remarks before marking Completed..."
+                      value={
+                        remarksMap[t.id] !== undefined
+                          ? remarksMap[t.id]
+                          : t.completionRemarks
+                      }
+                      onChange={(e) =>
+                        setRemarksMap({ ...remarksMap, [t.id]: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-xs border rounded-xl border-slate-200"
+                    />
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2 md:col-span-5">
+                    {t.status !== "In Progress" && (
+                      <button
+                        type="button"
+                        onClick={() => handleStatusUpdate(t, "In Progress")}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-purple-800 hover:bg-purple-200"
+                      >
+                        In Progress
+                      </button>
+                    )}
+                    {!isStandalone && (
+                      <button
+                        type="button"
+                        onClick={() => handleStatusUpdate(t, "Completed")}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700"
+                      >
+                        Mark Completed &amp; Resolve
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleStatusUpdate(t, "Cancelled")}
+                      className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {/* Lightbox Modal for Before/After Task Photos */}
+      {lightboxPhoto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+          <div className="w-full max-w-2xl p-5 space-y-3 bg-white shadow-2xl rounded-3xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="font-mono text-xs font-bold text-forest-900">
+                  {lightboxPhoto.id}
+                </span>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  {lightboxPhoto.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxPhoto(null)}
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={lightboxPhoto.photoUrl}
+              alt={lightboxPhoto.title}
+              className="w-full max-h-[420px] object-contain rounded-2xl bg-slate-900"
+            />
+            {lightboxPhoto.description && (
+              <p className="text-xs text-slate-600">
+                {lightboxPhoto.description}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </DashboardLayout>
   );
 }
@@ -3151,9 +3859,10 @@ export function WorkerAvailabilityPage() {
     const comp = complaints.find((c) => c.id === selectedComplaintId);
     setAssigning(true);
     try {
-      await assignCleaningTask({
+      const res = await assignCleaningTask({
         complaintId: selectedComplaintId,
         assignedTeam: assignModalWorker.worker_team || CLEANING_TEAMS[0],
+        assignedWorkerId: assignModalWorker.id,
         assignedWorkerUserId: assignModalWorker.id,
         description:
           assignInstruction.trim() ||
@@ -3161,9 +3870,11 @@ export function WorkerAvailabilityPage() {
         area: comp?.area || assignModalWorker.working_area || "Assigned Area",
         priority: comp?.urgency || "High",
       });
-      setAssignModalWorker(null);
-      setSelectedComplaintId("");
-      setAssignInstruction("");
+      if (res?.success) {
+        setAssignModalWorker(null);
+        setSelectedComplaintId("");
+        setAssignInstruction("");
+      }
     } finally {
       setAssigning(false);
     }
@@ -3554,10 +4265,10 @@ export function WorkerManagementPage() {
   const [editingWorker, setEditingWorker] = useState(null);
 
   const pendingRegistrations = safeWorkerRegistrationRequests.filter(
-    (r) => r.status === "pending",
+    (r) => (r.approval_status || r.status) === "pending",
   );
-  const reviewedRegistrations = safeWorkerRegistrationRequests.filter(
-    (r) => r.status !== "pending",
+  const reviewedRegistrations = safeWorkerRegistrationRequests.filter((r) =>
+    ["approved", "rejected"].includes(r.approval_status || r.status),
   );
 
   const workerAccounts = safeUsers.filter(
@@ -3907,12 +4618,12 @@ export function WorkerManagementPage() {
                 </div>
                 <span
                   className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                    req.status === "approved"
+                    (req.approval_status || req.status) === "approved"
                       ? "bg-emerald-100 text-emerald-900"
                       : "bg-red-100 text-red-800"
                   }`}
                 >
-                  {req.status}
+                  {req.approval_status || req.status}
                 </span>
               </div>
             ))}
@@ -4157,7 +4868,8 @@ export function WorkerManagementPage() {
                 {detailRequest.working_area}
               </div>
               <div>
-                <strong>Status:</strong> {detailRequest.status}
+                <strong>Status:</strong>{" "}
+                {detailRequest.approval_status || detailRequest.status}
               </div>
               <div>
                 <strong>Submitted At:</strong>{" "}

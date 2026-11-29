@@ -41,6 +41,7 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
     clearSelectedLocation,
     isSupabaseConfigured,
     workerRegistrationRequests,
+    workerRegistrations,
   } = useApp();
   const navigate = useNavigate();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -55,7 +56,9 @@ export default function DashboardLayout({ children, role = 'citizen', title, sub
 
   const pendingWorkerApprovals =
     role === 'authority'
-      ? (workerRegistrationRequests || []).filter((r) => r.status === 'pending').length
+      ? (workerRegistrationRequests || workerRegistrations || []).filter(
+          (r) => (r.approval_status || r.status) === 'pending'
+        ).length
       : 0;
 
   const citizenLinks = [

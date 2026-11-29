@@ -82,8 +82,10 @@ function normalizeUserProfile(p) {
     role,
     worker_code: workerCode,
     workerCode,
+    worker_team: assignedTeam,
     assigned_team: assignedTeam,
     assignedTeam,
+    working_area: assignedArea,
     assigned_area: assignedArea,
     assignedArea,
     worker_approval_status: workerApprovalStatus,
@@ -277,9 +279,12 @@ function normalizeComplaintRecord(c) {
     location_reviewed_at: c.location_reviewed_at || null,
     assignedTeam: c.assigned_team ?? c.assignedTeam ?? "",
     assigned_worker_id: assignedWorkerId,
+    assigned_worker_user_id: assignedWorkerId,
     assignedWorkerId,
     assigned_worker_name: assignedWorkerName,
     assignedWorkerName,
+    assigned_worker_code: c.assigned_worker_code ?? c.assignedWorkerCode ?? "",
+    assignedWorkerCode: c.assigned_worker_code ?? c.assignedWorkerCode ?? "",
     taskId: c.task_id ?? c.taskId ?? "",
     authorityRemarks: c.authority_remarks ?? c.authorityRemarks ?? "",
     rejectionReason: c.rejection_reason ?? c.rejectionReason ?? "",
@@ -339,12 +344,159 @@ function loadFromStorage(key, fallback, migrator = null) {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback) && !Array.isArray(parsed)) {
+      return fallback;
+    }
     if (migrator && Array.isArray(parsed)) {
       return parsed.map(migrator);
     }
     return parsed;
   } catch {
     return fallback;
+  }
+}
+
+const BASE64_IMAGE_DATA_URL_REGEX = /^data:image\/[a-zA-Z0-9.+-]+;base64,/i;
+
+function isBase64ImageDataUrl(value) {
+  return (
+    typeof value === "string" &&
+    BASE64_IMAGE_DATA_URL_REGEX.test(value.trim())
+  );
+}
+
+const COMPLAINT_PHOTO_FIELDS = [
+  "photoUrl",
+  "photo_url",
+  "beforeWorkPhotoUrl",
+  "before_work_photo_url",
+  "afterWorkPhotoUrl",
+  "after_work_photo_url",
+  "resolutionPhotoUrl",
+  "resolution_photo_url",
+];
+
+const TASK_PHOTO_FIELDS = [
+  "beforePhotoUrl",
+  "before_photo_url",
+  "afterPhotoUrl",
+  "after_photo_url",
+];
+
+function stripBase64PhotoFieldsFromList(list, photoFields) {
+  if (!Array.isArray(list)) return list;
+  return list.map((item) => {
+    if (!item || typeof item !== "object") return item;
+    let cloned = null;
+    for (const field of photoFields) {
+      if (isBase64ImageDataUrl(item[field])) {
+        if (!cloned) cloned = { ...item };
+        cloned[field] = "";
+      }
+    }
+    return cloned || item;
+  });
+}
+
+function sanitizeValueForLocalStorage(key, value, forceStripBase64 = false) {
+  const shouldStripBase64 = isSupabaseConfigured || forceStripBase64;
+  if (!shouldStripBase64) return value;
+
+  if (key === STORAGE_KEYS.COMPLAINTS) {
+    return stripBase64PhotoFieldsFromList(value, COMPLAINT_PHOTO_FIELDS);
+  }
+  if (key === STORAGE_KEYS.TASKS) {
+    return stripBase64PhotoFieldsFromList(value, TASK_PHOTO_FIELDS);
+  }
+  return value;
+}
+
+function isQuotaExceededStorageError(err) {
+  if (!err) return false;
+  const name = String(err.name || "");
+  const code = Number(err.code);
+  const message = String(err.message || "").toLowerCase();
+  return (
+    name === "QuotaExceededError" ||
+    name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+    code === 22 ||
+    code === 1014 ||
+    message.includes("quota") ||
+    message.includes("exceeded the quota")
+  );
+}
+
+const lastAttemptedSerializedByKey = new Map();
+const warnedStorageQuotaKeys = new Set();
+
+function saveToStorage(key, value) {
+  let serialized;
+  try {
+    const sanitized = sanitizeValueForLocalStorage(key, value, false);
+    serialized = JSON.stringify(sanitized);
+  } catch (serializeErr) {
+    if (!warnedStorageQuotaKeys.has(key)) {
+      warnedStorageQuotaKeys.add(key);
+      console.warn(
+        `[CleanVillage] Unable to serialize "${key}" for localStorage (${
+          serializeErr?.name || "SerializationError"
+        }). Continuing safely with in-memory${
+          isSupabaseConfigured ? " and Supabase" : ""
+        } state.`,
+      );
+    }
+    return false;
+  }
+
+  if (lastAttemptedSerializedByKey.get(key) === serialized) {
+    return true;
+  }
+
+  lastAttemptedSerializedByKey.set(key, serialized);
+
+  try {
+    localStorage.setItem(key, serialized);
+    warnedStorageQuotaKeys.delete(key);
+    return true;
+  } catch (err) {
+    // In Demo/Offline Mode (!isSupabaseConfigured), attempt the base64-stripped fallback
+    // ONLY when the original localStorage write failed due to a quota-exceeded error.
+    if (
+      !isSupabaseConfigured &&
+      isQuotaExceededStorageError(err) &&
+      (key === STORAGE_KEYS.COMPLAINTS || key === STORAGE_KEYS.TASKS)
+    ) {
+      try {
+        const strippedFallback = sanitizeValueForLocalStorage(key, value, true);
+        const fallbackSerialized = JSON.stringify(strippedFallback);
+        localStorage.setItem(key, fallbackSerialized);
+      } catch {
+        // Ignore secondary quota error; descriptive warning logged below
+      }
+    }
+
+    if (!warnedStorageQuotaKeys.has(key)) {
+      warnedStorageQuotaKeys.add(key);
+      console.warn(
+        `[CleanVillage] Browser localStorage write failed for "${key}" (${
+          err?.name || "StorageError"
+        }). Continuing safely with in-memory${
+          isSupabaseConfigured ? " and Supabase" : ""
+        } state.`,
+      );
+    }
+    return false;
+  }
+}
+
+function removeFromStorage(key) {
+  try {
+    lastAttemptedSerializedByKey.delete(key);
+    warnedStorageQuotaKeys.delete(key);
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -411,6 +563,16 @@ export function buildStatusNotificationContent(complaintId, rawNewStatus) {
   }
 }
 
+export function normalizeWorkerRegistrationRecord(r) {
+  if (!r) return r;
+  const canonicalApprovalStatus = r.approval_status || r.status || "pending";
+  return {
+    ...r,
+    approval_status: canonicalApprovalStatus,
+    status: canonicalApprovalStatus,
+  };
+}
+
 export function AppProvider({ children }) {
   const [users, setUsers] = useState(() =>
     loadFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS, normalizeUserProfile),
@@ -419,6 +581,7 @@ export function AppProvider({ children }) {
     loadFromStorage(
       STORAGE_KEYS.WORKER_REGISTRATIONS,
       INITIAL_WORKER_REGISTRATIONS,
+      normalizeWorkerRegistrationRecord,
     ),
   );
   // Never trust a cached localStorage user ID as proof of Supabase authentication
@@ -524,87 +687,63 @@ export function AppProvider({ children }) {
 
   // Persist local state when in Demo Mode (or as cache)
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+    saveToStorage(STORAGE_KEYS.USERS, users);
   }, [users]);
 
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.WORKER_REGISTRATIONS,
-      JSON.stringify(workerRegistrations),
-    );
+    saveToStorage(STORAGE_KEYS.WORKER_REGISTRATIONS, workerRegistrations);
   }, [workerRegistrations]);
 
   useEffect(() => {
     if (isSupabaseConfigured) {
-      localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+      removeFromStorage(STORAGE_KEYS.CURRENT_USER);
     } else {
-      localStorage.setItem(
-        STORAGE_KEYS.CURRENT_USER,
-        JSON.stringify(currentUserId),
-      );
+      saveToStorage(STORAGE_KEYS.CURRENT_USER, currentUserId);
     }
   }, [currentUserId]);
 
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.COMPLAINTS,
-      JSON.stringify(allComplaintsState),
-    );
+    saveToStorage(STORAGE_KEYS.COMPLAINTS, allComplaintsState);
   }, [allComplaintsState]);
 
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.COMPLAINT_HISTORY,
-      JSON.stringify(complaintHistory),
-    );
+    saveToStorage(STORAGE_KEYS.COMPLAINT_HISTORY, complaintHistory);
   }, [complaintHistory]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(tasks));
+    saveToStorage(STORAGE_KEYS.TASKS, tasks);
   }, [tasks]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(schedules));
+    saveToStorage(STORAGE_KEYS.SCHEDULES, schedules);
   }, [schedules]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.REWARDS, JSON.stringify(rewards));
+    saveToStorage(STORAGE_KEYS.REWARDS, rewards);
   }, [rewards]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.REDEMPTIONS, JSON.stringify(redemptions));
+    saveToStorage(STORAGE_KEYS.REDEMPTIONS, redemptions);
   }, [redemptions]);
 
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.TRANSACTIONS,
-      JSON.stringify(pointTransactions),
-    );
+    saveToStorage(STORAGE_KEYS.TRANSACTIONS, pointTransactions);
   }, [pointTransactions]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.ACTIVITIES, JSON.stringify(activities));
+    saveToStorage(STORAGE_KEYS.ACTIVITIES, activities);
   }, [activities]);
 
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.NOTIFICATIONS,
-      JSON.stringify(notifications),
-    );
+    saveToStorage(STORAGE_KEYS.NOTIFICATIONS, notifications);
   }, [notifications]);
 
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.SLA_HOURS,
-      JSON.stringify(slaTargetHours),
-    );
+    saveToStorage(STORAGE_KEYS.SLA_HOURS, slaTargetHours);
   }, [slaTargetHours]);
 
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.SELECTED_LOCATION,
-      JSON.stringify(selectedLocation),
-    );
+    saveToStorage(STORAGE_KEYS.SELECTED_LOCATION, selectedLocation);
   }, [selectedLocation]);
 
   const currentUser = useMemo(
@@ -639,6 +778,7 @@ export function AppProvider({ children }) {
             loadFromStorage(
               STORAGE_KEYS.WORKER_REGISTRATIONS,
               INITIAL_WORKER_REGISTRATIONS,
+              normalizeWorkerRegistrationRecord,
             ),
           );
           setNotifications(
@@ -746,29 +886,69 @@ export function AppProvider({ children }) {
         });
       }
 
-      const { data: workerRegRows } = await supabase
+      const { data: workerRegRows, error: workerRegError } = await supabase
         .from("worker_registration_requests")
         .select("*")
         .order("created_at", { ascending: false });
-      if (Array.isArray(workerRegRows)) {
-        setWorkerRegistrations(workerRegRows);
+      if (workerRegError) {
+        console.error(
+          "[CleanVillage] Failed to fetch worker_registration_requests for authority:",
+          workerRegError.message,
+        );
+      } else if (Array.isArray(workerRegRows)) {
+        setWorkerRegistrations(
+          workerRegRows.map(normalizeWorkerRegistrationRecord),
+        );
       }
     } else {
-      setUsers((prev) => {
-        const others = prev.filter((u) => u.id !== mappedUser.id);
-        return [mappedUser, ...others];
-      });
+      let mergedNonAdminUsers = null;
+      try {
+        const { data: leaderboardRows, error: leaderboardError } =
+          await supabase.rpc("get_public_leaderboard", {});
+        if (!leaderboardError && Array.isArray(leaderboardRows)) {
+          const seenIds = new Set([mappedUser.id]);
+          const sanitizedLeaderboardUsers = [];
+          for (const row of leaderboardRows) {
+            if (!row || !row.id || seenIds.has(row.id)) continue;
+            seenIds.add(row.id);
+            const normalizedRow = normalizeUserProfile({
+              ...row,
+              role: "citizen",
+              opt_in_leaderboard: true,
+            });
+            if (normalizedRow) {
+              sanitizedLeaderboardUsers.push(normalizedRow);
+            }
+          }
+          mergedNonAdminUsers = [mappedUser, ...sanitizedLeaderboardUsers];
+        }
+      } catch {
+        // Fallback gracefully if get_public_leaderboard RPC is not yet deployed remotely
+      }
+
+      if (mergedNonAdminUsers) {
+        setUsers(mergedNonAdminUsers);
+      } else {
+        setUsers([mappedUser]);
+      }
 
       if (
         mappedUser.workerApprovalStatus !== "not_applicable" ||
         mappedUser.role === "worker"
       ) {
-        const { data: myRegRows } = await supabase
+        const { data: myRegRows, error: myRegError } = await supabase
           .from("worker_registration_requests")
           .select("*")
           .eq("user_id", mappedUser.id);
-        if (Array.isArray(myRegRows) && myRegRows.length > 0) {
-          setWorkerRegistrations(myRegRows);
+        if (myRegError) {
+          console.error(
+            "[CleanVillage] Failed to fetch user worker_registration_requests:",
+            myRegError.message,
+          );
+        } else if (Array.isArray(myRegRows) && myRegRows.length > 0) {
+          setWorkerRegistrations(
+            myRegRows.map(normalizeWorkerRegistrationRecord),
+          );
         }
       }
     }
@@ -808,21 +988,24 @@ export function AppProvider({ children }) {
           dbTasks.map((t) => ({
             ...t,
             id: t.id,
-            complaintId: t.complaint_id,
-            assignedWorkerId: t.assigned_worker_id,
+            complaintId: t.complaint_id || "",
+            assignedWorkerId: t.assigned_worker_id || null,
+            assignedWorkerUserId: t.assigned_worker_id || null,
             assignedWorkerName: t.assigned_worker_name || "",
             assignedWorkerCode: t.assigned_worker_code || "",
             assignedTeam: t.assigned_team,
             assignedAt: t.assigned_at,
-            targetDate: t.target_date,
-            acceptedAt: t.accepted_at,
+            targetDate: t.target_date || t.assigned_at,
+            acknowledgedAt: t.acknowledged_at || null,
+            acceptedAt: t.acknowledged_at || t.accepted_at || null,
             startedAt: t.started_at,
             completedAt: t.completed_at,
             completionRemarks: t.completion_remarks || "",
-            workerNotes: t.worker_notes || "",
+            workerNotes: t.completion_remarks || t.worker_notes || "",
             beforePhotoUrl: t.before_photo_url || "",
             afterPhotoUrl: t.after_photo_url || "",
-            updatedBy: t.updated_by || "",
+            assignedBy: t.assigned_by || null,
+            updatedBy: t.assigned_by || t.updated_by || "",
           })),
         );
       }
@@ -1959,7 +2142,7 @@ export function AppProvider({ children }) {
 
     const nowIso = new Date().toISOString();
     const newUserId = `user-worker-pending-${Date.now()}`;
-    const newReq = {
+    const newReq = normalizeWorkerRegistrationRecord({
       id: `WREQ-2026-${workerRegistrations.length + 1}`,
       user_id: newUserId,
       full_name: fullName.trim(),
@@ -1974,7 +2157,7 @@ export function AppProvider({ children }) {
       rejection_reason: "",
       worker_code: null,
       created_at: nowIso,
-    };
+    });
 
     const newPendingUser = normalizeUserProfile({
       id: newUserId,
@@ -2166,6 +2349,7 @@ export function AppProvider({ children }) {
       workerCode = "",
       assignedTeam = "",
       assignedArea = "",
+      workingArea = "",
       rejectionReason = "",
     },
   ) => {
@@ -2200,7 +2384,10 @@ export function AppProvider({ children }) {
       assignedTeam.trim() ||
       targetReq.preferred_team ||
       "General Sanitation Squad";
-    const finalArea = assignedArea.trim() || targetReq.working_area || "India";
+    const finalArea =
+      (assignedArea || workingArea).trim() ||
+      targetReq.working_area ||
+      "India";
 
     if (isSupabaseConfigured) {
       const { error } = await supabase.rpc("admin_review_worker_registration", {
@@ -2231,7 +2418,7 @@ export function AppProvider({ children }) {
     setWorkerRegistrations((prev) =>
       prev.map((r) =>
         r.id === requestId
-          ? {
+          ? normalizeWorkerRegistrationRecord({
               ...r,
               approval_status: decision,
               worker_code: decision === "approved" ? generatedCode : null,
@@ -2241,7 +2428,7 @@ export function AppProvider({ children }) {
                 decision === "rejected" ? rejectionReason.trim() : "",
               reviewed_by: currentUser.id,
               reviewed_at: nowIso,
-            }
+            })
           : r,
       ),
     );
@@ -2474,11 +2661,25 @@ export function AppProvider({ children }) {
           tasks,
           allComplaintsState,
         );
+        const linkedTaskWithComplaint = availability.activeTasks?.find(
+          (t) => t.complaintId || t.complaint_id,
+        );
+        const currentAssignedComplaintId =
+          availability.activeComplaints?.[0]?.id ||
+          linkedTaskWithComplaint?.complaintId ||
+          linkedTaskWithComplaint?.complaint_id ||
+          null;
         return {
           ...w,
+          worker_code: w.workerCode || w.worker_code || "",
+          worker_team: w.assignedTeam || w.assigned_team || "",
+          working_area: w.assignedArea || w.assigned_area || w.village || "",
+          computedAvailability: availability.category,
           availabilityCategory: availability.category,
           availabilityLabel: availability.label,
           workloadCount: availability.workloadCount,
+          active_workload_count: availability.workloadCount,
+          current_assigned_complaint_id: currentAssignedComplaintId,
           activeTasks: availability.activeTasks,
           activeComplaints: availability.activeComplaints,
         };
@@ -2488,70 +2689,157 @@ export function AppProvider({ children }) {
   // ==========================================================================
   // PART 3: SUPABASE STORAGE EVIDENCE PHOTO UPLOAD HELPER
   // ==========================================================================
+  const evidenceUploadCacheRef = useRef(new Map());
+
   const uploadEvidencePhoto = async ({
     photoBlob,
     fallbackDataUrl = "",
     userId,
     role = "citizen",
+    photoRole = "",
     complaintId = null,
     taskId = null,
     captureSource = "gallery_upload",
+    cameraFacingMode = "",
     gpsLatitude = null,
     gpsLongitude = null,
     gpsAccuracyMeters = null,
     capturedAt = null,
+    mimeType = "",
+    fileSizeBytes = null,
   }) => {
-    let finalPhotoUrl = fallbackDataUrl;
+    let finalPhotoUrl = fallbackDataUrl || "";
     let storagePath = "";
+
+    const validPhotoRoles = [
+      "complaint_evidence",
+      "before_work",
+      "after_work",
+      "resolution_evidence",
+    ];
+    const resolvedPhotoRole = validPhotoRoles.includes(photoRole)
+      ? photoRole
+      : role === "worker"
+        ? "before_work"
+        : "complaint_evidence";
+
+    const validCaptureSources = [
+      "live_camera_gps",
+      "live_camera_no_gps",
+      "gallery_upload",
+    ];
+    const resolvedCaptureSource = validCaptureSources.includes(captureSource)
+      ? captureSource
+      : "gallery_upload";
+
+    const hasValidGps = isValidCoordinatePair(gpsLatitude, gpsLongitude);
+    const normalizedLat = hasValidGps ? Number(gpsLatitude) : null;
+    const normalizedLng = hasValidGps ? Number(gpsLongitude) : null;
+    const normalizedAccuracy =
+      gpsAccuracyMeters !== null &&
+      gpsAccuracyMeters !== undefined &&
+      gpsAccuracyMeters !== "" &&
+      Number.isFinite(Number(gpsAccuracyMeters)) &&
+      Number(gpsAccuracyMeters) >= 0
+        ? Number(gpsAccuracyMeters)
+        : null;
+    const normalizedCapturedAt = capturedAt || new Date().toISOString();
+    const resolvedMimeType =
+      photoBlob?.type || mimeType || "image/jpeg";
+    const resolvedFileSize =
+      fileSizeBytes !== null &&
+      fileSizeBytes !== undefined &&
+      Number.isFinite(Number(fileSizeBytes))
+        ? Number(fileSizeBytes)
+        : typeof photoBlob?.size === "number"
+          ? photoBlob.size
+          : null;
+
+    const blobSignature = photoBlob
+      ? `${photoBlob.size || 0}:${photoBlob.type || ""}`
+      : `${finalPhotoUrl.length}`;
+    const dedupeKey = `${userId || "anon"}:${complaintId || ""}:${taskId || ""}:${resolvedPhotoRole}:${capturedAt || ""}:${blobSignature}`;
+
+    if (
+      (capturedAt || photoBlob) &&
+      evidenceUploadCacheRef.current.has(dedupeKey)
+    ) {
+      return evidenceUploadCacheRef.current.get(dedupeKey);
+    }
 
     if (isSupabaseConfigured && photoBlob && userId) {
       try {
-        const ext = photoBlob.type?.includes("png") ? "png" : "jpg";
-        const fileName = `${userId}/${complaintId || "evidence"}-${Date.now()}.${ext}`;
+        const ext = resolvedMimeType.includes("png") ? "png" : "jpg";
+        const refPrefix = String(complaintId || taskId || "evidence").replace(
+          /[^a-zA-Z0-9_-]/g,
+          "_",
+        );
+        const captureStamp = capturedAt
+          ? new Date(capturedAt).getTime() || Date.now()
+          : Date.now();
+        const fileName = `${userId}/${refPrefix}-${resolvedPhotoRole}-${captureStamp}.${ext}`;
         const { data: uploadData, error: uploadError } = await supabase.storage
           .from("complaint-evidence")
           .upload(fileName, photoBlob, {
-            contentType: photoBlob.type || "image/jpeg",
-            upsert: false,
+            contentType: resolvedMimeType,
+            upsert: true,
           });
 
         if (!uploadError && uploadData?.path) {
           storagePath = uploadData.path;
-          const { data: publicUrlData } = supabase.storage
-            .from("complaint-evidence")
-            .getPublicUrl(uploadData.path);
-          if (publicUrlData?.publicUrl) {
-            finalPhotoUrl = publicUrlData.publicUrl;
+          if (!finalPhotoUrl) {
+            const { data: signedUrlData, error: signedUrlError } =
+              await supabase.storage
+                .from("complaint-evidence")
+                .createSignedUrl(uploadData.path, 60 * 60 * 24 * 7);
+            if (!signedUrlError && signedUrlData?.signedUrl) {
+              finalPhotoUrl = signedUrlData.signedUrl;
+            }
           }
         }
       } catch {
         // Gracefully fall back to dataUrl if storage upload encounters a network/bucket issue
       }
 
-      // Record photo capture metadata in public.photo_capture_metadata
-      if (finalPhotoUrl) {
-        await supabase
-          .from("photo_capture_metadata")
-          .insert({
+      // Record photo capture metadata in public.photo_capture_metadata when linked to a complaint
+      // (photo_capture_metadata.complaint_id is NOT NULL REFERENCES public.complaints(id))
+      if (finalPhotoUrl && complaintId) {
+        try {
+          await supabase.from("photo_capture_metadata").insert({
             complaint_id: complaintId,
-            task_id: taskId,
             uploaded_by_user_id: userId,
-            uploader_role: role,
-            photo_url: finalPhotoUrl,
-            storage_path: storagePath,
-            capture_source: captureSource,
-            gps_latitude: gpsLatitude,
-            gps_longitude: gpsLongitude,
-            gps_accuracy_meters: gpsAccuracyMeters,
-            captured_at: capturedAt || new Date().toISOString(),
-            device_user_agent:
-              typeof navigator !== "undefined" ? navigator.userAgent : "",
-          })
-          .catch(() => {});
+            photo_role: resolvedPhotoRole,
+            capture_source: resolvedCaptureSource,
+            camera_facing_mode: cameraFacingMode || "",
+            gps_latitude: normalizedLat,
+            gps_longitude: normalizedLng,
+            gps_accuracy_meters: normalizedAccuracy,
+            captured_at: normalizedCapturedAt,
+            storage_bucket: "complaint-evidence",
+            storage_path: storagePath || "",
+            mime_type: resolvedMimeType,
+            file_size_bytes: resolvedFileSize,
+          });
+        } catch {
+          // Ignore non-fatal metadata logging errors without breaking photo persistence
+        }
       }
     }
 
-    return { photoUrl: finalPhotoUrl, storagePath };
+    const result = {
+      photoUrl: finalPhotoUrl,
+      storagePath,
+      gpsLatitude: normalizedLat,
+      gpsLongitude: normalizedLng,
+      gpsAccuracyMeters: normalizedAccuracy,
+      capturedAt: normalizedCapturedAt,
+    };
+
+    if (finalPhotoUrl && (capturedAt || photoBlob)) {
+      evidenceUploadCacheRef.current.set(dedupeKey, result);
+    }
+
+    return result;
   };
 
   const logout = async () => {
@@ -2830,10 +3118,17 @@ export function AppProvider({ children }) {
     const newId = generateComplaintId(allComplaintsState);
     const nowIso = new Date().toISOString();
 
+    const resolvedInputPhotoUrl = (
+      data.photoUrl ||
+      data.dataUrl ||
+      ""
+    ).trim();
+    const resolvedInputPhotoBlob = data.photoBlob || data.blob || null;
+
     const photoCaptureSource =
       data.photo_capture_source ||
       data.photoCaptureSource ||
-      (data.photoUrl ? "gallery_upload" : "not_provided");
+      (resolvedInputPhotoUrl ? "gallery_upload" : "none");
     const photoGpsLat =
       data.photo_gps_latitude ?? data.photoGpsLatitude ?? null;
     const photoGpsLng =
@@ -2890,13 +3185,15 @@ export function AppProvider({ children }) {
             : "Manually Entered Address (No Map Coordinates)";
 
     // Upload camera/gallery Blob to Supabase Storage if available, or use dataUrl
-    let uploadedPhotoUrl = (data.photoUrl || "").trim();
-    if (data.photoBlob && isSupabaseConfigured) {
+    let uploadedPhotoUrl = resolvedInputPhotoUrl;
+    let uploadedPhotoStoragePath = "";
+    if (resolvedInputPhotoBlob && isSupabaseConfigured) {
       const uploadRes = await uploadEvidencePhoto({
-        photoBlob: data.photoBlob,
+        photoBlob: resolvedInputPhotoBlob,
         fallbackDataUrl: uploadedPhotoUrl,
         userId: verifiedCitizenId,
         role: "citizen",
+        photoRole: "complaint_evidence",
         complaintId: newId,
         captureSource: photoCaptureSource,
         gpsLatitude: isValidCoordinatePair(photoGpsLat, photoGpsLng)
@@ -2908,7 +3205,8 @@ export function AppProvider({ children }) {
         gpsAccuracyMeters: photoGpsAccuracy ? Number(photoGpsAccuracy) : null,
         capturedAt: photoCapturedAt,
       });
-      uploadedPhotoUrl = uploadRes.photoUrl;
+      uploadedPhotoUrl = uploadRes.photoUrl || uploadedPhotoUrl;
+      uploadedPhotoStoragePath = uploadRes.storagePath || "";
     }
 
     const initialHistoryEntry = {
@@ -2963,6 +3261,7 @@ export function AppProvider({ children }) {
       authorityRemarks: "",
       rejectionReason: "",
       photoUrl: uploadedPhotoUrl,
+      photo_storage_path: uploadedPhotoStoragePath,
       resolutionPhotoUrl: "",
       photo_capture_source: photoCaptureSource,
       photo_gps_latitude: isValidCoordinatePair(photoGpsLat, photoGpsLng)
@@ -3015,6 +3314,7 @@ export function AppProvider({ children }) {
         location_capture_method: newComplaint.location_capture_method,
         location_confirmation_status: newComplaint.location_confirmation_status,
         photo_url: newComplaint.photoUrl,
+        photo_storage_path: uploadedPhotoStoragePath,
       };
 
       const extendedInsertPayload = {
@@ -3201,7 +3501,7 @@ export function AppProvider({ children }) {
     } else if (targetStatus === "resolved") {
       pointsResult = awardGreenPointsOnce({
         userId: complaint.citizen_user_id || complaint.userId,
-        points: 15,
+        points: 10,
         reason: `Resolved Sanitation Complaint (${complaint.id})`,
         referenceId: `gp:complaint_resolved:${complaint.id}`,
         idempotencyKey: `gp:complaint_resolved:${complaint.id}`,
@@ -3225,7 +3525,7 @@ export function AppProvider({ children }) {
               ? `Cleaning work on ${complaint.id} is now in progress.`
               : targetStatus === "resolved"
                 ? `Sanitation issue ${complaint.id} has been cleaned and marked as resolved.${
-                    pointsResult.awarded ? " +15 Green Points credited." : ""
+                    pointsResult.awarded ? " +10 Green Points credited." : ""
                   }`
                 : targetStatus === "reopened"
                   ? `Complaint ${complaint.id} has been reopened for further attention.`
@@ -3472,88 +3772,295 @@ export function AppProvider({ children }) {
     const {
       complaintId,
       assignedWorkerId = null,
+      assignedWorkerUserId = null,
       assignedTeam,
       description,
       area,
       priority,
       targetDate,
       action = "assign",
-    } = payload;
+    } = payload || {};
 
-    const existingTask = complaintId
+    const cleanComplaintId = (complaintId || "").trim() || null;
+    const effectiveWorkerId =
+      (assignedWorkerId || assignedWorkerUserId || "").trim() || null;
+
+    const existingTask = cleanComplaintId
       ? tasks.find(
-          (t) => t.complaintId === complaintId && t.status !== "Cancelled",
+          (t) =>
+            (t.complaintId === cleanComplaintId ||
+              t.complaint_id === cleanComplaintId) &&
+            t.status !== "Cancelled",
         )
       : null;
-    const nextNum = 100 + tasks.length + 1;
+
+    const existingIds = new Set(tasks.map((t) => String(t.id || "")));
+    let nextNum =
+      tasks.reduce((maxN, t) => {
+        const match = String(t.id || "").match(/^TASK-2026-(\d+)$/);
+        return match ? Math.max(maxN, Number(match[1])) : maxN;
+      }, 100 + tasks.length) + 1;
+    while (existingIds.has(`TASK-2026-${nextNum}`)) {
+      nextNum += 1;
+    }
     const taskId = existingTask?.id || `TASK-2026-${nextNum}`;
     const nowIso = new Date().toISOString();
 
-    const relatedComplaint = allComplaintsState.find(
-      (c) => c.id === complaintId,
-    );
-    const workerObj = assignedWorkerId
-      ? users.find((u) => u.id === assignedWorkerId)
+    const relatedComplaint = cleanComplaintId
+      ? allComplaintsState.find((c) => c.id === cleanComplaintId)
       : null;
+    const workerObj = effectiveWorkerId
+      ? users.find((u) => u.id === effectiveWorkerId)
+      : null;
+    const workerName = workerObj?.fullName || "";
+    const workerCode = workerObj?.workerCode || workerObj?.worker_code || "";
     const effectiveTeam =
       assignedTeam ||
       workerObj?.assignedTeam ||
+      workerObj?.worker_team ||
       relatedComplaint?.assignedTeam ||
       "Sanitation Squad";
     const previousWorkerId =
       relatedComplaint?.assigned_worker_id ||
       relatedComplaint?.assignedWorkerId ||
       existingTask?.assignedWorkerId ||
+      existingTask?.assigned_worker_id ||
       null;
 
-    if (isSupabaseConfigured && complaintId) {
-      // First ensure complaint is verified if still submitted/under_review so citizen gets +10 verification points
-      if (relatedComplaint) {
-        const currentSt = normalizeComplaintStatus(relatedComplaint.status);
-        if (currentSt === "submitted" || currentSt === "under_review") {
-          await updateComplaintStatus(complaintId, {
-            newStatus: "verified",
-            remarks: `Verified prior to assigning task ${taskId}.`,
-            assignedTeam: effectiveTeam,
-            expectedOldStatus: currentSt,
-          });
-        }
+    const locationLabel =
+      (area || "").trim() ||
+      relatedComplaint?.area ||
+      relatedComplaint?.locality ||
+      workerObj?.working_area ||
+      workerObj?.assignedArea ||
+      "Service Area";
+    const urgencyLabel = priority || relatedComplaint?.urgency || "Medium";
+    const effectiveTargetDate =
+      targetDate || new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+    const taskDescription =
+      (description || "").trim() ||
+      (relatedComplaint
+        ? `Field sanitation task for ${relatedComplaint.title || cleanComplaintId}`
+        : `Field sanitation cleaning task (${taskId})`);
+
+    const newTask = {
+      id: taskId,
+      complaintId: cleanComplaintId || "",
+      complaint_id: cleanComplaintId,
+      assignedWorkerId: effectiveWorkerId,
+      assignedWorkerUserId: effectiveWorkerId,
+      assigned_worker_id: effectiveWorkerId,
+      assignedWorkerName: workerName,
+      assigned_worker_name: workerName,
+      assignedWorkerCode: workerCode,
+      assigned_worker_code: workerCode,
+      assignedTeam: effectiveTeam,
+      assigned_team: effectiveTeam,
+      description: taskDescription,
+      state_name: relatedComplaint?.state_name || "",
+      district_name: relatedComplaint?.district_name || "",
+      city_or_village:
+        relatedComplaint?.village_name || relatedComplaint?.city_name || "",
+      area: locationLabel,
+      priority: urgencyLabel,
+      assignedAt: existingTask?.assignedAt || nowIso,
+      targetDate: effectiveTargetDate,
+      completedAt: null,
+      status: "Assigned",
+      completionRemarks: "",
+      beforePhotoUrl: relatedComplaint?.photoUrl || "",
+      afterPhotoUrl: "",
+      assignedBy: currentUser.id,
+      updatedBy: currentUser.fullName,
+    };
+
+    const dispatchWorkerAssignmentNotifications = () => {
+      if (previousWorkerId && previousWorkerId !== effectiveWorkerId) {
+        const prevNotif = createPersistentNotification({
+          recipientUserId: previousWorkerId,
+          targetRole: "worker",
+          title: `Task Reassigned (${cleanComplaintId || taskId})`,
+          message: `Task ${taskId} (${relatedComplaint?.category || "Sanitation"} at ${locationLabel}) has been reassigned by the Administrator.`,
+          type: "worker_assignment_changed",
+          relatedComplaintId: cleanComplaintId,
+          idempotencyKey: `notif:worker_reassigned_away:${taskId}:${previousWorkerId}:${Date.now()}`,
+          metadata: {
+            link: "/worker/tasks",
+            complaint_id: cleanComplaintId,
+            task_id: taskId,
+            category: relatedComplaint?.category || "Sanitation",
+            urgency: urgencyLabel,
+            location: locationLabel,
+          },
+        });
+        broadcastRealtimeSync({
+          toastForUserId: previousWorkerId,
+          toastMessage: `${prevNotif.title}: ${prevNotif.message}`,
+          toastType: "warning",
+          dedupeKey: prevNotif.idempotency_key,
+          notifObject: prevNotif,
+        });
       }
 
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        "admin_assign_worker_task",
-        {
-          p_complaint_id: complaintId,
-          p_task_id: taskId,
-          p_worker_id: assignedWorkerId || null,
-          p_assigned_team: effectiveTeam,
-          p_priority: priority || relatedComplaint?.urgency || "Medium",
-          p_target_date:
-            targetDate || new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
-          p_description:
-            description ||
-            `Field sanitation task for ${relatedComplaint?.title || complaintId}`,
-          p_action: action,
-        },
-      );
+      if (effectiveWorkerId && workerObj) {
+        const workerNotif = createPersistentNotification({
+          recipientUserId: effectiveWorkerId,
+          targetRole: "worker",
+          title: `New Cleaning Task Assigned (${cleanComplaintId || taskId})`,
+          message: `${cleanComplaintId ? `Complaint ${cleanComplaintId}` : `Task ${taskId}`} • Category: ${
+            relatedComplaint?.category || "Sanitation"
+          } • Urgency: ${urgencyLabel} • Location: ${locationLabel}. Tap to open task.`,
+          type: "worker_assigned",
+          relatedComplaintId: cleanComplaintId,
+          idempotencyKey: `notif:worker_assigned:${taskId}:${effectiveWorkerId}`,
+          metadata: {
+            link: "/worker/tasks",
+            complaint_id: cleanComplaintId,
+            task_id: taskId,
+            category: relatedComplaint?.category || "Sanitation",
+            urgency: urgencyLabel,
+            location: locationLabel,
+            assigned_at: nowIso,
+          },
+        });
 
-      if (!rpcError && rpcData?.success) {
+        broadcastRealtimeSync({
+          toastForUserId: effectiveWorkerId,
+          toastMessage: `${workerNotif.title}: ${workerNotif.message}`,
+          toastType: "info",
+          dedupeKey: workerNotif.idempotency_key,
+          notifObject: workerNotif,
+        });
+      }
+    };
+
+    if (isSupabaseConfigured) {
+      try {
+        if (cleanComplaintId) {
+          // First ensure complaint is verified if still submitted/under_review so citizen gets +10 verification points
+          if (relatedComplaint) {
+            const currentSt = normalizeComplaintStatus(relatedComplaint.status);
+            if (currentSt === "submitted" || currentSt === "under_review") {
+              const verifyRes = await updateComplaintStatus(cleanComplaintId, {
+                newStatus: "verified",
+                remarks: `Verified prior to assigning task ${taskId}.`,
+                assignedTeam: effectiveTeam,
+                expectedOldStatus: currentSt,
+              });
+              if (!verifyRes.success) {
+                showToast(
+                  verifyRes.error || "Failed to verify complaint.",
+                  "error",
+                );
+                return verifyRes;
+              }
+            }
+          }
+
+          const { data: rpcData, error: rpcError } = await supabase.rpc(
+            "admin_assign_worker_task",
+            {
+              p_complaint_id: cleanComplaintId,
+              p_task_id: taskId,
+              p_worker_id: effectiveWorkerId,
+              p_assigned_team: effectiveTeam,
+              p_priority: urgencyLabel,
+              p_target_date: effectiveTargetDate,
+              p_description: taskDescription,
+              p_action: action,
+            },
+          );
+
+          if (!rpcError && rpcData?.success) {
+            dispatchWorkerAssignmentNotifications();
+            await fetchAuthorizedSupabaseData(currentUser);
+            showToast(
+              workerObj
+                ? `Task ${taskId} assigned to ${workerObj.fullName} (${workerCode || effectiveTeam})!`
+                : `Cleaning Task ${taskId} assigned to ${effectiveTeam}.`,
+              "success",
+            );
+            return {
+              success: true,
+              task: { ...newTask, id: rpcData.task_id || taskId },
+            };
+          }
+
+          const finalErr =
+            rpcError?.message ||
+            rpcData?.error ||
+            "Failed to persist complaint-linked cleaning task in Supabase.";
+          showToast(finalErr, "error");
+          return { success: false, error: finalErr };
+        }
+
+        // Direct Supabase persistence into public.cleaning_tasks (strictly for standalone tasks where cleanComplaintId is null)
+        const taskDbPayload = {
+          id: taskId,
+          complaint_id: cleanComplaintId,
+          assigned_worker_id: effectiveWorkerId,
+          assigned_worker_name: workerName,
+          assigned_worker_code: workerCode,
+          assigned_team: effectiveTeam,
+          description: taskDescription,
+          area: locationLabel,
+          state_name: relatedComplaint?.state_name || null,
+          district_name: relatedComplaint?.district_name || null,
+          city_or_village:
+            relatedComplaint?.village_name ||
+            relatedComplaint?.city_name ||
+            null,
+          reported_latitude: relatedComplaint?.reported_latitude ?? null,
+          reported_longitude: relatedComplaint?.reported_longitude ?? null,
+          priority: urgencyLabel,
+          status: "Assigned",
+          before_photo_url: relatedComplaint?.photoUrl || null,
+          assigned_by: currentUser.id,
+          assigned_at: existingTask?.assignedAt || nowIso,
+          target_date: effectiveTargetDate,
+          updated_at: nowIso,
+        };
+
+        const { data: savedTaskRow, error: taskDbError } = await supabase
+          .from("cleaning_tasks")
+          .insert(taskDbPayload, { upsert: true })
+          .select("*")
+          .single();
+
+        if (taskDbError || !savedTaskRow) {
+          const dbErrMsg =
+            taskDbError?.message ||
+            "Failed to save task in public.cleaning_tasks.";
+          showToast(dbErrMsg, "error");
+          return { success: false, error: dbErrMsg };
+        }
+
+        dispatchWorkerAssignmentNotifications();
         await fetchAuthorizedSupabaseData(currentUser);
         showToast(
           workerObj
-            ? `Task ${taskId} assigned to ${workerObj.fullName} (${workerObj.workerCode || effectiveTeam})!`
-            : `Cleaning Task ${taskId} assigned to ${effectiveTeam}.`,
+            ? `Cleaning Task ${savedTaskRow.id || taskId} assigned to ${workerObj.fullName} (${workerCode || effectiveTeam}).`
+            : `Cleaning Task ${savedTaskRow.id || taskId} assigned to ${effectiveTeam}.`,
           "success",
         );
-        return { success: true, task: { id: taskId, complaintId } };
+        return {
+          success: true,
+          task: { ...newTask, id: savedTaskRow.id || taskId },
+        };
+      } catch (err) {
+        const unexpectedErr =
+          err?.message ||
+          "An unexpected error occurred while saving the cleaning task.";
+        showToast(unexpectedErr, "error");
+        return { success: false, error: unexpectedErr };
       }
-      // If RPC is not migrated yet on remote DB, fall back to standard status transition
     }
 
+    // Demo Mode Only (when Supabase is not configured)
     if (relatedComplaint) {
       let currentSt = normalizeComplaintStatus(relatedComplaint.status);
       if (currentSt === "submitted" || currentSt === "under_review") {
-        const verifyRes = await updateComplaintStatus(complaintId, {
+        const verifyRes = await updateComplaintStatus(cleanComplaintId, {
           newStatus: "verified",
           remarks: `Verified prior to assigning task ${taskId}.`,
           assignedTeam: effectiveTeam,
@@ -3565,7 +4072,7 @@ export function AppProvider({ children }) {
         currentSt = "verified";
       }
       if (currentSt !== "worker_assigned") {
-        const assignRes = await updateComplaintStatus(complaintId, {
+        const assignRes = await updateComplaintStatus(cleanComplaintId, {
           newStatus: "worker_assigned",
           remarks: workerObj
             ? `Sanitation worker ${workerObj.fullName} (${effectiveTeam}) assigned under task ${taskId}.`
@@ -3579,56 +4086,25 @@ export function AppProvider({ children }) {
       }
     }
 
-    const locationLabel =
-      area ||
-      relatedComplaint?.area ||
-      relatedComplaint?.locality ||
-      "Service Area";
-    const urgencyLabel = priority || relatedComplaint?.urgency || "Medium";
-
-    const newTask = {
-      id: taskId,
-      complaintId: complaintId || "",
-      assignedWorkerId: assignedWorkerId || null,
-      assigned_worker_id: assignedWorkerId || null,
-      assignedWorkerName: workerObj?.fullName || "",
-      assignedWorkerCode: workerObj?.workerCode || "",
-      assignedTeam: effectiveTeam,
-      description:
-        description ||
-        `Field sanitation cleaning task for ${relatedComplaint?.title || taskId}`,
-      state_name: relatedComplaint?.state_name || "",
-      district_name: relatedComplaint?.district_name || "",
-      city_or_village: relatedComplaint?.village_name || "",
-      area: locationLabel,
-      priority: urgencyLabel,
-      assignedAt: nowIso,
-      targetDate:
-        targetDate || new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
-      completedAt: null,
-      status: "Assigned",
-      completionRemarks: "",
-      beforePhotoUrl: relatedComplaint?.photoUrl || "",
-      afterPhotoUrl: "",
-      updatedBy: currentUser.fullName,
-    };
-
     setTasks((prev) => {
       const filtered = prev.filter((t) => t.id !== taskId);
       return [newTask, ...filtered];
     });
 
-    if (complaintId) {
+    if (cleanComplaintId) {
       setAllComplaintsState((prev) =>
         prev.map((c) =>
-          c.id === complaintId
+          c.id === cleanComplaintId
             ? normalizeComplaintRecord({
                 ...c,
                 assignedTeam: effectiveTeam,
-                assigned_worker_id: assignedWorkerId || null,
-                assignedWorkerId: assignedWorkerId || null,
-                assigned_worker_name: workerObj?.fullName || "",
-                assignedWorkerName: workerObj?.fullName || "",
+                assigned_worker_id: effectiveWorkerId,
+                assigned_worker_user_id: effectiveWorkerId,
+                assignedWorkerId: effectiveWorkerId,
+                assigned_worker_name: workerName,
+                assignedWorkerName: workerName,
+                assigned_worker_code: workerCode,
+                assignedWorkerCode: workerCode,
                 taskId,
               })
             : c,
@@ -3636,39 +4112,10 @@ export function AppProvider({ children }) {
       );
     }
 
-    // If reassigned from a previous worker, notify the previous worker
-    if (previousWorkerId && previousWorkerId !== assignedWorkerId) {
-      const prevNotif = createPersistentNotification({
-        recipientUserId: previousWorkerId,
-        targetRole: "worker",
-        title: `Task Reassigned (${complaintId || taskId})`,
-        message: `Task ${taskId} (${relatedComplaint?.category || "Sanitation"} at ${locationLabel}) has been reassigned by the Administrator.`,
-        type: "worker_assignment_changed",
-        relatedComplaintId: complaintId,
-        idempotencyKey: `notif:worker_reassigned_away:${taskId}:${previousWorkerId}:${Date.now()}`,
-        metadata: {
-          link: "/worker/tasks",
-          complaint_id: complaintId,
-          task_id: taskId,
-          category: relatedComplaint?.category,
-          urgency: urgencyLabel,
-          location: locationLabel,
-        },
-      });
-      broadcastRealtimeSync({
-        toastForUserId: previousWorkerId,
-        toastMessage: `${prevNotif.title}: ${prevNotif.message}`,
-        toastType: "warning",
-        dedupeKey: prevNotif.idempotency_key,
-        notifObject: prevNotif,
-      });
-    }
-
-    // Send Instant Targeted Notification to Assigned Worker (Part 6)
-    if (assignedWorkerId && workerObj) {
+    if (effectiveWorkerId && workerObj) {
       setUsers((prev) =>
         prev.map((u) =>
-          u.id === assignedWorkerId
+          u.id === effectiveWorkerId
             ? normalizeUserProfile({
                 ...u,
                 duty_status:
@@ -3678,40 +4125,13 @@ export function AppProvider({ children }) {
             : u,
         ),
       );
-
-      const workerNotif = createPersistentNotification({
-        recipientUserId: assignedWorkerId,
-        targetRole: "worker",
-        title: `New Cleaning Task Assigned (${complaintId || taskId})`,
-        message: `Complaint ${complaintId || taskId} • Category: ${
-          relatedComplaint?.category || "Sanitation"
-        } • Urgency: ${urgencyLabel} • Location: ${locationLabel}. Tap to open task.`,
-        type: "worker_assigned",
-        relatedComplaintId: complaintId,
-        idempotencyKey: `notif:worker_assigned:${taskId}:${assignedWorkerId}`,
-        metadata: {
-          link: "/worker/tasks",
-          complaint_id: complaintId,
-          task_id: taskId,
-          category: relatedComplaint?.category || "Sanitation",
-          urgency: urgencyLabel,
-          location: locationLabel,
-          assigned_at: nowIso,
-        },
-      });
-
-      broadcastRealtimeSync({
-        toastForUserId: assignedWorkerId,
-        toastMessage: `${workerNotif.title}: ${workerNotif.message}`,
-        toastType: "info",
-        dedupeKey: workerNotif.idempotency_key,
-        notifObject: workerNotif,
-      });
     }
+
+    dispatchWorkerAssignmentNotifications();
 
     showToast(
       workerObj
-        ? `Cleaning Task ${taskId} assigned to ${workerObj.fullName} (${workerObj.workerCode || effectiveTeam}).`
+        ? `Cleaning Task ${taskId} assigned to ${workerObj.fullName} (${workerCode || effectiveTeam}).`
         : `Cleaning Task ${taskId} assigned to ${effectiveTeam}.`,
       "success",
     );
@@ -3719,28 +4139,99 @@ export function AppProvider({ children }) {
   };
 
   // Authority: Cancel a Worker Assignment
-  const cancelCleaningTask = async (taskId) => {
+  const cancelCleaningTask = async (taskId, reason = "") => {
     if (!currentUser || currentUser.role !== "authority") {
       return { success: false, error: "Unauthorized action." };
     }
     const targetTask = tasks.find((t) => t.id === taskId);
     if (!targetTask) return { success: false, error: "Task not found." };
 
-    if (isSupabaseConfigured && targetTask.complaintId) {
-      await supabase
-        .rpc("admin_assign_worker_task", {
-          p_complaint_id: targetTask.complaintId,
+    const cleanComplaintId =
+      (targetTask.complaintId || targetTask.complaint_id || "").trim() || null;
+    const prevWorkerId =
+      targetTask.assignedWorkerId || targetTask.assigned_worker_id || null;
+    const nowIso = new Date().toISOString();
+
+    if (isSupabaseConfigured) {
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
+        "admin_assign_worker_task",
+        {
+          p_complaint_id: cleanComplaintId,
           p_task_id: taskId,
+          p_description: reason || targetTask.description || null,
           p_action: "cancel",
-        })
-        .catch(() => {});
+        },
+      );
+
+      if (rpcError) {
+        const { error: directErr } = await supabase
+          .from("cleaning_tasks")
+          .update({
+            status: "Cancelled",
+            completion_remarks:
+              reason ||
+              targetTask.completionRemarks ||
+              "Task cancelled by Administrator.",
+            updated_at: nowIso,
+          })
+          .eq("id", taskId);
+
+        if (directErr) {
+          showToast(directErr.message, "error");
+          return { success: false, error: directErr.message };
+        }
+
+        if (cleanComplaintId) {
+          const { error: compErr } = await supabase
+            .from("complaints")
+            .update({
+              assigned_worker_id: null,
+              assigned_worker_name: "",
+              assigned_worker_code: "",
+              task_id: "",
+              updated_at: nowIso,
+            })
+            .eq("id", cleanComplaintId);
+          if (compErr) {
+            showToast(compErr.message, "error");
+            return { success: false, error: compErr.message };
+          }
+        }
+      } else if (!rpcData?.success) {
+        const msg = "Failed to cancel task assignment.";
+        showToast(msg, "error");
+        return { success: false, error: msg };
+      }
+
+      if (prevWorkerId) {
+        const cancelNotif = createPersistentNotification({
+          recipientUserId: prevWorkerId,
+          targetRole: "worker",
+          title: `Task Assignment Cancelled (${cleanComplaintId || taskId})`,
+          message: `Your assignment for ${cleanComplaintId || taskId} at ${targetTask.area} has been cancelled by the Administrator.`,
+          type: "worker_assignment_cancelled",
+          relatedComplaintId: cleanComplaintId,
+          idempotencyKey: `notif:worker_cancel:${taskId}:${prevWorkerId}:${Date.now()}`,
+          metadata: {
+            link: "/worker/tasks",
+            complaint_id: cleanComplaintId,
+            task_id: taskId,
+          },
+        });
+        broadcastRealtimeSync({
+          toastForUserId: prevWorkerId,
+          toastMessage: `${cancelNotif.title}: ${cancelNotif.message}`,
+          toastType: "warning",
+          dedupeKey: cancelNotif.idempotency_key,
+          notifObject: cancelNotif,
+        });
+      }
+
       await fetchAuthorizedSupabaseData(currentUser);
       showToast(`Task ${taskId} assignment cancelled.`, "info");
       return { success: true };
     }
 
-    const prevWorkerId =
-      targetTask.assignedWorkerId || targetTask.assigned_worker_id;
     setTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, status: "Cancelled" } : t)),
     );
@@ -3749,14 +4240,14 @@ export function AppProvider({ children }) {
       const cancelNotif = createPersistentNotification({
         recipientUserId: prevWorkerId,
         targetRole: "worker",
-        title: `Task Assignment Cancelled (${targetTask.complaintId || taskId})`,
-        message: `Your assignment for ${targetTask.complaintId || taskId} at ${targetTask.area} has been cancelled by the Administrator.`,
+        title: `Task Assignment Cancelled (${cleanComplaintId || taskId})`,
+        message: `Your assignment for ${cleanComplaintId || taskId} at ${targetTask.area} has been cancelled by the Administrator.`,
         type: "worker_assignment_cancelled",
-        relatedComplaintId: targetTask.complaintId,
+        relatedComplaintId: cleanComplaintId,
         idempotencyKey: `notif:worker_cancel:${taskId}:${prevWorkerId}:${Date.now()}`,
         metadata: {
           link: "/worker/tasks",
-          complaint_id: targetTask.complaintId,
+          complaint_id: cleanComplaintId,
           task_id: taskId,
         },
       });
@@ -3777,6 +4268,7 @@ export function AppProvider({ children }) {
   const workerUpdateTaskProgress = async (
     complaintId,
     {
+      taskId = null,
       taskStatus, // 'Accepted', 'In Progress', 'Completed'
       notes = "",
       beforePhotoUrl = "",
@@ -3785,7 +4277,7 @@ export function AppProvider({ children }) {
       afterPhotoUrl = "",
       afterPhotoBlob = null,
       afterPhotoMeta = {},
-    },
+    } = {},
   ) => {
     if (!currentUser || currentUser.role !== "worker") {
       return {
@@ -3795,9 +4287,11 @@ export function AppProvider({ children }) {
       };
     }
 
-    const complaint = allComplaintsState.find((c) => c.id === complaintId);
-    if (!complaint) {
-      return { success: false, error: "Assigned complaint not found." };
+    if (!["Accepted", "In Progress", "Completed"].includes(taskStatus)) {
+      return {
+        success: false,
+        error: `Invalid task status transition: "${taskStatus}".`,
+      };
     }
 
     if (taskStatus === "Completed" && !notes.trim()) {
@@ -3805,6 +4299,260 @@ export function AppProvider({ children }) {
         success: false,
         error:
           "Please enter completion notes describing the cleaning work performed.",
+      };
+    }
+
+    const complaint = complaintId
+      ? allComplaintsState.find((c) => c.id === complaintId)
+      : null;
+
+    // ------------------------------------------------------------------------
+    // BRANCH A: STANDALONE CLEANING TASK (complaint_id IS NULL)
+    // ------------------------------------------------------------------------
+    if (!complaint) {
+      const targetTaskId = String(taskId || complaintId || "").trim();
+      const standaloneTask = tasks.find(
+        (t) =>
+          t.id === targetTaskId && !(t.complaintId || t.complaint_id),
+      );
+
+      if (!standaloneTask) {
+        return { success: false, error: "Assigned complaint or standalone task not found." };
+      }
+
+      const assignedWorkerIdOnTask =
+        standaloneTask.assigned_worker_id ||
+        standaloneTask.assignedWorkerId ||
+        null;
+      if (assignedWorkerIdOnTask !== currentUser.id) {
+        return {
+          success: false,
+          error:
+            "Unauthorized: You can only update tasks assigned to your worker account.",
+        };
+      }
+
+      if (
+        standaloneTask.status === "Cancelled" ||
+        standaloneTask.status === "Completed"
+      ) {
+        return {
+          success: false,
+          error: `Task ${standaloneTask.id} is already ${standaloneTask.status} and cannot be modified.`,
+        };
+      }
+
+      if (
+        taskStatus === "Accepted" &&
+        standaloneTask.status !== "Assigned"
+      ) {
+        return {
+          success: false,
+          error: `Task ${standaloneTask.id} is already ${standaloneTask.status}.`,
+        };
+      }
+
+      let standaloneBeforeUrl =
+        beforePhotoUrl || standaloneTask.beforePhotoUrl || "";
+      let standaloneAfterUrl =
+        afterPhotoUrl || standaloneTask.afterPhotoUrl || "";
+
+      if (beforePhotoBlob && isSupabaseConfigured) {
+        const up = await uploadEvidencePhoto({
+          photoBlob: beforePhotoBlob,
+          fallbackDataUrl: standaloneBeforeUrl,
+          userId: currentUser.id,
+          role: "worker",
+          photoRole: "before_work",
+          complaintId: null,
+          taskId: standaloneTask.id,
+          captureSource: beforePhotoMeta.captureSource || "live_camera_gps",
+          cameraFacingMode: beforePhotoMeta.cameraFacingMode || "",
+          gpsLatitude: beforePhotoMeta.gpsLatitude,
+          gpsLongitude: beforePhotoMeta.gpsLongitude,
+          gpsAccuracyMeters: beforePhotoMeta.gpsAccuracyMeters,
+          capturedAt: beforePhotoMeta.capturedAt,
+          mimeType: beforePhotoMeta.mimeType || beforePhotoBlob.type || "image/jpeg",
+          fileSizeBytes: beforePhotoMeta.fileSizeBytes ?? beforePhotoBlob.size ?? null,
+        });
+        standaloneBeforeUrl = up.photoUrl || standaloneBeforeUrl;
+      }
+
+      if (afterPhotoBlob && isSupabaseConfigured) {
+        const up = await uploadEvidencePhoto({
+          photoBlob: afterPhotoBlob,
+          fallbackDataUrl: standaloneAfterUrl,
+          userId: currentUser.id,
+          role: "worker",
+          photoRole: "after_work",
+          complaintId: null,
+          taskId: standaloneTask.id,
+          captureSource: afterPhotoMeta.captureSource || "live_camera_gps",
+          cameraFacingMode: afterPhotoMeta.cameraFacingMode || "",
+          gpsLatitude: afterPhotoMeta.gpsLatitude,
+          gpsLongitude: afterPhotoMeta.gpsLongitude,
+          gpsAccuracyMeters: afterPhotoMeta.gpsAccuracyMeters,
+          capturedAt: afterPhotoMeta.capturedAt,
+          mimeType: afterPhotoMeta.mimeType || afterPhotoBlob.type || "image/jpeg",
+          fileSizeBytes: afterPhotoMeta.fileSizeBytes ?? afterPhotoBlob.size ?? null,
+        });
+        standaloneAfterUrl = up.photoUrl || standaloneAfterUrl;
+      }
+
+      const rawCapturedLat =
+        afterPhotoMeta?.gpsLatitude ??
+        beforePhotoMeta?.gpsLatitude ??
+        standaloneTask.reported_latitude ??
+        null;
+      const rawCapturedLng =
+        afterPhotoMeta?.gpsLongitude ??
+        beforePhotoMeta?.gpsLongitude ??
+        standaloneTask.reported_longitude ??
+        null;
+      const hasValidTaskGps = isValidCoordinatePair(
+        rawCapturedLat,
+        rawCapturedLng,
+      );
+
+      const nowIso = new Date().toISOString();
+
+      if (isSupabaseConfigured) {
+        try {
+          const standaloneUpdatePayload = {
+            status: taskStatus,
+            completion_remarks:
+              notes.trim() || standaloneTask.completionRemarks || "",
+            before_photo_url: standaloneBeforeUrl || "",
+            after_photo_url: standaloneAfterUrl || "",
+            updated_at: nowIso,
+          };
+
+          if (hasValidTaskGps) {
+            standaloneUpdatePayload.reported_latitude = Number(rawCapturedLat);
+            standaloneUpdatePayload.reported_longitude = Number(rawCapturedLng);
+          }
+
+          if (
+            (taskStatus === "Accepted" ||
+              taskStatus === "In Progress" ||
+              taskStatus === "Completed") &&
+            !standaloneTask.acknowledgedAt &&
+            !standaloneTask.acceptedAt
+          ) {
+            standaloneUpdatePayload.acknowledged_at = nowIso;
+          }
+          if (
+            (taskStatus === "In Progress" || taskStatus === "Completed") &&
+            !standaloneTask.startedAt
+          ) {
+            standaloneUpdatePayload.started_at = nowIso;
+          }
+          if (taskStatus === "Completed") {
+            standaloneUpdatePayload.completed_at = nowIso;
+          }
+
+          const { data: updatedTaskRow, error: directTaskErr } = await supabase
+            .from("cleaning_tasks")
+            .update(standaloneUpdatePayload)
+            .eq("id", standaloneTask.id)
+            .eq("assigned_worker_id", currentUser.id)
+            .select("*")
+            .single();
+
+          if (directTaskErr || !updatedTaskRow) {
+            const errMsg =
+              directTaskErr?.message ||
+              "Failed to update standalone task progress in Supabase.";
+            showToast(errMsg, "error");
+            return { success: false, error: errMsg };
+          }
+
+          await fetchAuthorizedSupabaseData(currentUser);
+          showToast(
+            taskStatus === "Accepted"
+              ? `Task ${standaloneTask.id} acknowledged!`
+              : taskStatus === "In Progress"
+                ? `Started cleaning work on ${standaloneTask.id}!`
+                : `Completed cleaning work on ${standaloneTask.id}!`,
+            "success",
+          );
+          return { success: true, result: updatedTaskRow };
+        } catch (err) {
+          const unexpectedErr =
+            err?.message || "Failed to update standalone task progress.";
+          showToast(unexpectedErr, "error");
+          return { success: false, error: unexpectedErr };
+        }
+      }
+
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === standaloneTask.id
+            ? {
+                ...t,
+                status: taskStatus,
+                reported_latitude: hasValidTaskGps
+                  ? Number(rawCapturedLat)
+                  : t.reported_latitude,
+                reported_longitude: hasValidTaskGps
+                  ? Number(rawCapturedLng)
+                  : t.reported_longitude,
+                acknowledgedAt:
+                  (taskStatus === "Accepted" ||
+                    taskStatus === "In Progress" ||
+                    taskStatus === "Completed") &&
+                  !t.acknowledgedAt
+                    ? nowIso
+                    : t.acknowledgedAt,
+                acceptedAt:
+                  (taskStatus === "Accepted" ||
+                    taskStatus === "In Progress" ||
+                    taskStatus === "Completed") &&
+                  !t.acceptedAt
+                    ? nowIso
+                    : t.acceptedAt,
+                startedAt:
+                  (taskStatus === "In Progress" ||
+                    taskStatus === "Completed") &&
+                  !t.startedAt
+                    ? nowIso
+                    : t.startedAt,
+                completedAt:
+                  taskStatus === "Completed" ? nowIso : t.completedAt,
+                completionRemarks: notes.trim() || t.completionRemarks,
+                workerNotes: notes.trim() || t.workerNotes,
+                beforePhotoUrl: standaloneBeforeUrl || t.beforePhotoUrl,
+                afterPhotoUrl: standaloneAfterUrl || t.afterPhotoUrl,
+                updatedBy: `${currentUser.fullName} (${currentUser.workerCode || "Worker"})`,
+              }
+            : t,
+        ),
+      );
+
+      showToast(
+        taskStatus === "Accepted"
+          ? `Task ${standaloneTask.id} acknowledged!`
+          : taskStatus === "In Progress"
+            ? `Started cleaning work on ${standaloneTask.id}!`
+            : `Completed cleaning work on ${standaloneTask.id}!`,
+        "success",
+      );
+      return { success: true };
+    }
+
+    // ------------------------------------------------------------------------
+    // BRANCH B: COMPLAINT-LINKED TASK (existing workflow preserved)
+    // ------------------------------------------------------------------------
+    const assignedComplaintWorkerId =
+      complaint.assigned_worker_id || complaint.assignedWorkerId || null;
+    if (
+      assignedComplaintWorkerId &&
+      assignedComplaintWorkerId !== currentUser.id
+    ) {
+      return {
+        success: false,
+        error:
+          "Unauthorized: You can only update complaints assigned to your worker account.",
       };
     }
 
@@ -3817,15 +4565,19 @@ export function AppProvider({ children }) {
         fallbackDataUrl: finalBeforeUrl,
         userId: currentUser.id,
         role: "worker",
+        photoRole: "before_work",
         complaintId,
         taskId: complaint.taskId,
         captureSource: beforePhotoMeta.captureSource || "live_camera_gps",
+        cameraFacingMode: beforePhotoMeta.cameraFacingMode || "",
         gpsLatitude: beforePhotoMeta.gpsLatitude,
         gpsLongitude: beforePhotoMeta.gpsLongitude,
         gpsAccuracyMeters: beforePhotoMeta.gpsAccuracyMeters,
         capturedAt: beforePhotoMeta.capturedAt,
+        mimeType: beforePhotoMeta.mimeType || beforePhotoBlob.type || "image/jpeg",
+        fileSizeBytes: beforePhotoMeta.fileSizeBytes ?? beforePhotoBlob.size ?? null,
       });
-      finalBeforeUrl = up.photoUrl;
+      finalBeforeUrl = up.photoUrl || finalBeforeUrl;
     }
 
     if (afterPhotoBlob && isSupabaseConfigured) {
@@ -3834,15 +4586,19 @@ export function AppProvider({ children }) {
         fallbackDataUrl: finalAfterUrl,
         userId: currentUser.id,
         role: "worker",
+        photoRole: "after_work",
         complaintId,
         taskId: complaint.taskId,
         captureSource: afterPhotoMeta.captureSource || "live_camera_gps",
+        cameraFacingMode: afterPhotoMeta.cameraFacingMode || "",
         gpsLatitude: afterPhotoMeta.gpsLatitude,
         gpsLongitude: afterPhotoMeta.gpsLongitude,
         gpsAccuracyMeters: afterPhotoMeta.gpsAccuracyMeters,
         capturedAt: afterPhotoMeta.capturedAt,
+        mimeType: afterPhotoMeta.mimeType || afterPhotoBlob.type || "image/jpeg",
+        fileSizeBytes: afterPhotoMeta.fileSizeBytes ?? afterPhotoBlob.size ?? null,
       });
-      finalAfterUrl = up.photoUrl;
+      finalAfterUrl = up.photoUrl || finalAfterUrl;
     }
 
     if (isSupabaseConfigured) {
@@ -3857,8 +4613,13 @@ export function AppProvider({ children }) {
         },
       );
 
-      if (rpcErr) {
-        return { success: false, error: rpcErr.message };
+      if (rpcErr || !rpcRes?.success) {
+        const errMsg =
+          rpcErr?.message ||
+          rpcRes?.error ||
+          "Failed to update complaint-linked task progress.";
+        showToast(errMsg, "error");
+        return { success: false, error: errMsg };
       }
 
       await fetchAuthorizedSupabaseData(currentUser);
@@ -4024,6 +4785,38 @@ export function AppProvider({ children }) {
     }
 
     const nowIso = new Date().toISOString();
+
+    if (isSupabaseConfigured) {
+      const taskUpdatePayload = {
+        status,
+        completion_remarks:
+          completionRemarks !== undefined
+            ? completionRemarks
+            : task.completionRemarks || "",
+        after_photo_url: afterPhotoUrl || task.afterPhotoUrl || null,
+        updated_at: nowIso,
+      };
+      if (status === "In Progress" && !task.startedAt) {
+        taskUpdatePayload.started_at = nowIso;
+      }
+      if (status === "Completed") {
+        taskUpdatePayload.completed_at = nowIso;
+      }
+
+      const { error: dbErr } = await supabase
+        .from("cleaning_tasks")
+        .update(taskUpdatePayload)
+        .eq("id", taskId);
+
+      if (dbErr) {
+        showToast(dbErr.message, "error");
+        return { success: false, error: dbErr.message };
+      }
+
+      await fetchAuthorizedSupabaseData(currentUser);
+      showToast(`Task ${taskId} updated to ${status}.`, "success");
+      return { success: true };
+    }
 
     setTasks((prev) =>
       prev.map((t) =>
@@ -4487,7 +5280,9 @@ export function AppProvider({ children }) {
   const resetDemoData = () => {
     Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
     setUsers(INITIAL_USERS.map(normalizeUserProfile));
-    setWorkerRegistrations(INITIAL_WORKER_REGISTRATIONS);
+    setWorkerRegistrations(
+      INITIAL_WORKER_REGISTRATIONS.map(normalizeWorkerRegistrationRecord),
+    );
     setAllComplaintsState(INITIAL_COMPLAINTS.map(normalizeComplaintRecord));
     setComplaintHistory(buildInitialHistoryFromComplaints(INITIAL_COMPLAINTS));
     setTasks(INITIAL_TASKS);
@@ -4510,6 +5305,7 @@ export function AppProvider({ children }) {
         authLoading,
         users,
         workerRegistrations,
+        workerRegistrationRequests: workerRegistrations,
         approvedWorkersWithAvailability,
         computeWorkerAvailability,
         currentUser,
