@@ -14,6 +14,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { supabase } from '../services/supabase';
 import { INDIA_STATES_AND_UTS, DISTRICTS_BY_STATE } from '../services/geocoding';
 import { CLEANING_TEAMS } from '../data/seedData';
 
@@ -29,6 +30,7 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [resetMessage, setResetMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [resendingConfirmation, setResendingConfirmation] = useState(false);
 
   const handleSwitchTab = (tab) => {
     setLoginTab(tab);
@@ -92,6 +94,39 @@ export function LoginPage() {
       return;
     }
     setResetMessage(`Password reset instructions have been sent to ${cleanEmail}.`);
+  };
+
+  const handleResendConfirmationEmail = async () => {
+    if (resendingConfirmation) return;
+    setError('');
+    setResetMessage('');
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+      setError('Please enter your registered worker email address above before resending the confirmation email.');
+      return;
+    }
+
+    setResendingConfirmation(true);
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        options: { emailRedirectTo: window.location.origin },
+      });
+
+      if (resendError) {
+        setError(resendError.message || 'Failed to resend confirmation email. Please try again.');
+        return;
+      }
+
+      setResetMessage(
+        `Confirmation email sent to ${cleanEmail}. Please check your inbox (and spam folder) and click the verification link before signing in.`
+      );
+    } catch (err) {
+      setError(err?.message || 'Failed to resend confirmation email. Please try again.');
+    } finally {
+      setResendingConfirmation(false);
+    }
   };
 
   const handleDemo = (role, demoUserId = null) => {
@@ -254,7 +289,7 @@ export function LoginPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || resendingConfirmation}
               className="w-full py-2.5 rounded-xl text-xs font-bold bg-forest-800 hover:bg-forest-900 disabled:opacity-50 text-white shadow-sm transition"
             >
               {submitting
@@ -265,6 +300,27 @@ export function LoginPage() {
                 ? 'Sign In as Sanitation Worker'
                 : 'Sign In as Citizen'}
             </button>
+
+            {loginTab === 'worker' && (
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={handleResendConfirmationEmail}
+                  disabled={resendingConfirmation || submitting}
+                  className="w-full py-2 px-3 rounded-xl border border-teal-200 bg-teal-50/70 hover:bg-teal-100/80 disabled:opacity-50 text-teal-900 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                >
+                  <Mail className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                  <span>
+                    {resendingConfirmation
+                      ? 'Sending Confirmation Email...'
+                      : 'Resend Confirmation Email'}
+                  </span>
+                </button>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Seeing &ldquo;Email not confirmed&rdquo;? Enter your worker email above and click to resend your verification link.
+                </p>
+              </div>
+            )}
           </form>
 
           {/* Local Demo Mode Account Switcher (Only shown when Supabase is not yet configured) */}

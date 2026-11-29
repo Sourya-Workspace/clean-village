@@ -658,6 +658,50 @@ export const supabase = {
       }
     },
 
+    async resend({ type = 'signup', email, options = {} } = {}) {
+      if (!isSupabaseConfigured) {
+        return {
+          data: null,
+          error: {
+            message:
+              'Supabase environment variables are not configured yet. Connect your Supabase project in .env to resend confirmation emails.',
+          },
+        };
+      }
+      try {
+        const redirectTo =
+          options?.emailRedirectTo ||
+          (typeof window !== 'undefined' ? window.location.origin : '');
+        const resendUrl = redirectTo
+          ? `${rawUrl}/auth/v1/resend?redirect_to=${encodeURIComponent(redirectTo)}`
+          : `${rawUrl}/auth/v1/resend`;
+        const res = await fetch(resendUrl, {
+          method: 'POST',
+          headers: {
+            apikey: rawAnonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ type, email }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            data: null,
+            error: {
+              message:
+                body.msg ||
+                body.error_description ||
+                body.message ||
+                'Failed to resend confirmation email',
+            },
+          };
+        }
+        return { data: body, error: null };
+      } catch (err) {
+        return { data: null, error: { message: err.message } };
+      }
+    },
+
     onAuthStateChange(callback) {
       authListeners.add(callback);
       return {
