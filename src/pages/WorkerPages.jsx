@@ -159,8 +159,14 @@ export function WorkerApprovalGate({ children }) {
 }
 
 function getGoogleMapsUrl(complaint, task) {
-  const lat = complaint?.reported_latitude ?? complaint?.coordinates?.lat;
-  const lng = complaint?.reported_longitude ?? complaint?.coordinates?.lng;
+  const lat =
+    complaint?.reported_latitude ??
+    complaint?.coordinates?.lat ??
+    task?.reported_latitude;
+  const lng =
+    complaint?.reported_longitude ??
+    complaint?.coordinates?.lng ??
+    task?.reported_longitude;
   if (typeof lat === 'number' && typeof lng === 'number') {
     return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
   }
@@ -186,7 +192,9 @@ function WorkerTaskUpdateModal({ task, complaint, initialAction, onClose, onSave
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const complaintId = complaint?.id || task?.complaintId;
+  const complaintId = complaint?.id || task?.complaintId || task?.complaint_id || null;
+  const taskId = task?.id || complaint?.taskId || null;
+  const headerRefId = complaintId || taskId;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -198,51 +206,67 @@ function WorkerTaskUpdateModal({ task, complaint, initialAction, onClose, onSave
     }
 
     setSubmitting(true);
-    const res = await workerUpdateTaskProgress(complaintId, {
-      taskStatus: targetStatus,
-      notes: notes.trim(),
-      beforePhotoUrl:
-        beforePhotoData?.photoUrl ||
-        beforePhotoData?.dataUrl ||
-        complaint?.before_work_photo_url ||
-        complaint?.beforeWorkPhotoUrl ||
-        '',
-      beforePhotoBlob: beforePhotoData?.photoBlob || beforePhotoData?.blob || null,
-      beforePhotoMeta: beforePhotoData
-        ? {
-            captureSource: beforePhotoData.captureSource,
-            gpsLatitude: beforePhotoData.gpsLatitude,
-            gpsLongitude: beforePhotoData.gpsLongitude,
-            gpsAccuracyMeters: beforePhotoData.gpsAccuracyMeters,
-            capturedAt: beforePhotoData.capturedAt,
-          }
-        : {},
-      afterPhotoUrl:
-        afterPhotoData?.photoUrl ||
-        afterPhotoData?.dataUrl ||
-        complaint?.after_work_photo_url ||
-        complaint?.afterWorkPhotoUrl ||
-        '',
-      afterPhotoBlob: afterPhotoData?.photoBlob || afterPhotoData?.blob || null,
-      afterPhotoMeta: afterPhotoData
-        ? {
-            captureSource: afterPhotoData.captureSource,
-            gpsLatitude: afterPhotoData.gpsLatitude,
-            gpsLongitude: afterPhotoData.gpsLongitude,
-            gpsAccuracyMeters: afterPhotoData.gpsAccuracyMeters,
-            capturedAt: afterPhotoData.capturedAt,
-          }
-        : {},
-    });
-    setSubmitting(false);
+    try {
+      const res = await workerUpdateTaskProgress(complaintId || taskId, {
+        taskId,
+        taskStatus: targetStatus,
+        notes: notes.trim(),
+        beforePhotoUrl:
+          beforePhotoData?.photoUrl ||
+          beforePhotoData?.dataUrl ||
+          complaint?.before_work_photo_url ||
+          complaint?.beforeWorkPhotoUrl ||
+          task?.beforePhotoUrl ||
+          task?.before_photo_url ||
+          '',
+        beforePhotoBlob: beforePhotoData?.photoBlob || beforePhotoData?.blob || null,
+        beforePhotoMeta: beforePhotoData
+          ? {
+              captureSource: beforePhotoData.captureSource,
+              cameraFacingMode: beforePhotoData.cameraFacingMode,
+              gpsLatitude: beforePhotoData.gpsLatitude,
+              gpsLongitude: beforePhotoData.gpsLongitude,
+              gpsAccuracyMeters: beforePhotoData.gpsAccuracyMeters,
+              capturedAt: beforePhotoData.capturedAt,
+              mimeType: beforePhotoData.mimeType,
+              fileSizeBytes: beforePhotoData.fileSizeBytes,
+            }
+          : {},
+        afterPhotoUrl:
+          afterPhotoData?.photoUrl ||
+          afterPhotoData?.dataUrl ||
+          complaint?.after_work_photo_url ||
+          complaint?.afterWorkPhotoUrl ||
+          task?.afterPhotoUrl ||
+          task?.after_photo_url ||
+          '',
+        afterPhotoBlob: afterPhotoData?.photoBlob || afterPhotoData?.blob || null,
+        afterPhotoMeta: afterPhotoData
+          ? {
+              captureSource: afterPhotoData.captureSource,
+              cameraFacingMode: afterPhotoData.cameraFacingMode,
+              gpsLatitude: afterPhotoData.gpsLatitude,
+              gpsLongitude: afterPhotoData.gpsLongitude,
+              gpsAccuracyMeters: afterPhotoData.gpsAccuracyMeters,
+              capturedAt: afterPhotoData.capturedAt,
+              mimeType: afterPhotoData.mimeType,
+              fileSizeBytes: afterPhotoData.fileSizeBytes,
+            }
+          : {},
+      });
 
-    if (!res.success) {
-      setErrorMsg(res.error || 'Could not update task progress.');
-      return;
+      if (!res || !res.success) {
+        setErrorMsg(res?.error || 'Could not update task progress.');
+        return;
+      }
+
+      if (onSaved) onSaved();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not update task progress.');
+    } finally {
+      setSubmitting(false);
     }
-
-    if (onSaved) onSaved();
-    onClose();
   };
 
   return (
@@ -251,7 +275,7 @@ function WorkerTaskUpdateModal({ task, complaint, initialAction, onClose, onSave
         <div className="px-5 py-4 bg-emerald-950 text-white flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-              Field Sanitation Execution • {complaintId}
+              Field Sanitation Execution • {headerRefId}
             </span>
             <h3 className="text-lg font-extrabold">
               {targetStatus === 'In Progress'
@@ -416,6 +440,30 @@ export function WorkerDashboardPage() {
     );
   }, [tasks, currentUser]);
 
+  const myStandaloneTasks = useMemo(() => {
+    if (!currentUser) return [];
+    return tasks.filter(
+      (t) =>
+        (t.assigned_worker_id === currentUser.id ||
+          t.assignedWorkerId === currentUser.id) &&
+        !(t.complaintId || t.complaint_id) &&
+        t.status !== 'Cancelled'
+    );
+  }, [tasks, currentUser]);
+
+  const activeStandaloneTasks = useMemo(
+    () =>
+      myStandaloneTasks.filter((t) =>
+        ['Assigned', 'Accepted', 'In Progress'].includes(t.status)
+      ),
+    [myStandaloneTasks]
+  );
+
+  const completedStandaloneTasks = useMemo(
+    () => myStandaloneTasks.filter((t) => t.status === 'Completed'),
+    [myStandaloneTasks]
+  );
+
   const activeComplaints = useMemo(
     () =>
       complaints.filter((c) =>
@@ -432,6 +480,18 @@ export function WorkerDashboardPage() {
     [complaints]
   );
 
+  const totalActiveAssignmentsCount =
+    activeComplaints.length + activeStandaloneTasks.length;
+
+  const totalInProgressCount =
+    activeComplaints.filter(
+      (c) => normalizeComplaintStatus(c.status) === 'in_progress'
+    ).length +
+    activeStandaloneTasks.filter((t) => t.status === 'In Progress').length;
+
+  const totalCompletedTasksCount =
+    completedComplaints.length + completedStandaloneTasks.length;
+
   const isOnDuty =
     currentUser?.dutyStatus !== 'off_duty' && currentUser?.duty_status !== 'off_duty';
 
@@ -441,8 +501,9 @@ export function WorkerDashboardPage() {
     setTogglingDuty(false);
   };
 
-  const handleAcknowledge = async (complaintId) => {
-    await workerUpdateTaskProgress(complaintId, {
+  const handleAcknowledge = async (refId, standaloneTaskId = null) => {
+    await workerUpdateTaskProgress(refId, {
+      taskId: standaloneTaskId,
       taskStatus: 'Accepted',
       notes: `Task acknowledged by ${currentUser?.fullName} (${
         currentUser?.workerCode || 'Worker'
@@ -542,7 +603,7 @@ export function WorkerDashboardPage() {
                 </div>
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-stone-900">
-                {activeComplaints.length}
+                {totalActiveAssignmentsCount}
               </div>
               <p className="text-[11px] text-stone-500 mt-1">
                 Awaiting start or completion
@@ -557,11 +618,7 @@ export function WorkerDashboardPage() {
                 </div>
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-stone-900">
-                {
-                  activeComplaints.filter(
-                    (c) => normalizeComplaintStatus(c.status) === 'in_progress'
-                  ).length
-                }
+                {totalInProgressCount}
               </div>
               <p className="text-[11px] text-stone-500 mt-1">
                 Field cleaning underway
@@ -576,7 +633,7 @@ export function WorkerDashboardPage() {
                 </div>
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-stone-900">
-                {completedComplaints.length}
+                {totalCompletedTasksCount}
               </div>
               <p className="text-[11px] text-stone-500 mt-1">
                 Verified & resolved issues
@@ -604,7 +661,7 @@ export function WorkerDashboardPage() {
             <div className="px-5 py-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base sm:text-lg font-extrabold text-stone-900">
-                  Assigned Sanitation Complaints & Active Tasks ({activeComplaints.length})
+                  Assigned Sanitation Complaints & Active Tasks ({totalActiveAssignmentsCount})
                 </h2>
                 <p className="text-xs text-stone-500">
                   Acknowledge tasks, navigate via Google Maps, capture live before/after photos, and mark work completed.
@@ -618,7 +675,7 @@ export function WorkerDashboardPage() {
               </Link>
             </div>
 
-            {activeComplaints.length === 0 ? (
+            {totalActiveAssignmentsCount === 0 ? (
               <div className="p-8 text-center">
                 <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto mb-2 opacity-80" />
                 <p className="text-sm font-bold text-stone-800">
@@ -749,6 +806,118 @@ export function WorkerDashboardPage() {
                     </div>
                   );
                 })}
+
+                {activeStandaloneTasks.map((t) => {
+                  const mapsUrl = getGoogleMapsUrl(null, t);
+
+                  return (
+                    <div key={t.id} className="p-4 sm:p-5 hover:bg-stone-50/70 transition">
+                      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                        <div className="space-y-2 flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-extrabold px-2.5 py-1 rounded-lg bg-stone-900 text-white">
+                              {t.id}
+                            </span>
+                            <StatusBadge status={t.status} />
+                            <UrgencyBadge urgency={t.priority} />
+                            <span className="text-xs font-semibold text-stone-600 bg-stone-100 px-2.5 py-0.5 rounded-md">
+                              Standalone Cleaning Task
+                            </span>
+                          </div>
+
+                          <h3 className="text-base font-extrabold text-stone-900">
+                            {t.description}
+                          </h3>
+                          <p className="text-xs text-stone-600 leading-relaxed">
+                            Assigned Squad: {t.assignedTeam || t.assigned_team}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-stone-600 pt-1">
+                            <span className="inline-flex items-center gap-1 font-medium">
+                              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              {t.area}
+                            </span>
+                            {t.reported_latitude && t.reported_longitude && (
+                              <span className="font-mono text-[11px] text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                GPS: {Number(t.reported_latitude).toFixed(5)},{' '}
+                                {Number(t.reported_longitude).toFixed(5)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {t.beforePhotoUrl && (
+                          <div className="w-full sm:w-36 h-28 rounded-xl overflow-hidden border border-stone-200 shrink-0 bg-stone-100">
+                            <img
+                              src={t.beforePhotoUrl}
+                              alt={t.description}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Worker Action Bar */}
+                      <div className="mt-4 pt-3 border-t border-stone-200/80 flex flex-wrap items-center justify-between gap-2.5">
+                        <a
+                          href={mapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold transition"
+                        >
+                          <Navigation className="w-3.5 h-3.5 text-emerald-700" />
+                          Open Location in Google Maps
+                          <ExternalLink className="w-3 h-3 opacity-60" />
+                        </a>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {t.status === 'Assigned' && (
+                            <button
+                              type="button"
+                              onClick={() => handleAcknowledge(t.id, t.id)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              Acknowledge Task
+                            </button>
+                          )}
+
+                          {t.status !== 'In Progress' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setModalState({
+                                  complaint: null,
+                                  task: t,
+                                  action: 'In Progress',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              Start Work & Before Photo
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setModalState({
+                                complaint: null,
+                                task: t,
+                                action: 'Completed',
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            Upload After Photo & Complete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -797,10 +966,10 @@ export function WorkerDashboardPage() {
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-base font-extrabold text-stone-900 flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                  Completed Work History ({completedComplaints.length})
+                  Completed Work History ({totalCompletedTasksCount})
                 </h3>
               </div>
-              {completedComplaints.length === 0 ? (
+              {totalCompletedTasksCount === 0 ? (
                 <p className="text-xs text-stone-500 py-6 text-center">
                   Completed field tasks will appear here with before/after photo evidence.
                 </p>
@@ -834,6 +1003,36 @@ export function WorkerDashboardPage() {
                       )}
                     </div>
                   ))}
+                  {completedStandaloneTasks
+                    .slice(0, Math.max(0, 4 - completedComplaints.length))
+                    .map((t) => (
+                      <div
+                        key={t.id}
+                        className="p-3.5 rounded-2xl border border-stone-200 bg-stone-50/70 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] font-bold text-emerald-800">
+                              {t.id}
+                            </span>
+                            <StatusBadge status={t.status} />
+                          </div>
+                          <div className="text-xs font-bold text-stone-900 truncate mt-1">
+                            {t.description}
+                          </div>
+                          <div className="text-[11px] text-stone-500 truncate">
+                            {t.area}
+                          </div>
+                        </div>
+                        {t.afterPhotoUrl && (
+                          <img
+                            src={t.afterPhotoUrl}
+                            alt="After work"
+                            className="w-14 h-14 rounded-xl object-cover border border-emerald-200 shrink-0"
+                          />
+                        )}
+                      </div>
+                    ))}
                 </div>
               )}
             </div>
@@ -861,12 +1060,47 @@ export function WorkerTasksPage() {
   const [filterTab, setFilterTab] = useState('active');
   const [modalState, setModalState] = useState(null);
 
+  const myStandaloneTasks = useMemo(() => {
+    if (!currentUser) return [];
+    return tasks.filter(
+      (t) =>
+        (t.assigned_worker_id === currentUser.id ||
+          t.assignedWorkerId === currentUser.id) &&
+        !(t.complaintId || t.complaint_id) &&
+        t.status !== 'Cancelled'
+    );
+  }, [tasks, currentUser]);
+
+  const activeStandaloneTasks = useMemo(
+    () =>
+      myStandaloneTasks.filter((t) =>
+        ['Assigned', 'Accepted', 'In Progress'].includes(t.status)
+      ),
+    [myStandaloneTasks]
+  );
+
+  const completedStandaloneTasks = useMemo(
+    () => myStandaloneTasks.filter((t) => t.status === 'Completed'),
+    [myStandaloneTasks]
+  );
+
   const filteredComplaints = useMemo(() => {
     if (filterTab === 'completed') {
       return complaints.filter((c) => normalizeComplaintStatus(c.status) === 'resolved');
     }
     return complaints.filter((c) => normalizeComplaintStatus(c.status) !== 'resolved');
   }, [complaints, filterTab]);
+
+  const filteredStandaloneTasks =
+    filterTab === 'completed' ? completedStandaloneTasks : activeStandaloneTasks;
+
+  const activeTabCount =
+    complaints.filter((c) => normalizeComplaintStatus(c.status) !== 'resolved').length +
+    activeStandaloneTasks.length;
+
+  const completedTabCount =
+    complaints.filter((c) => normalizeComplaintStatus(c.status) === 'resolved').length +
+    completedStandaloneTasks.length;
 
   return (
     <WorkerApprovalGate>
@@ -893,12 +1127,7 @@ export function WorkerTasksPage() {
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                Active Tasks (
-                {
-                  complaints.filter((c) => normalizeComplaintStatus(c.status) !== 'resolved')
-                    .length
-                }
-                )
+                Active Tasks ({activeTabCount})
               </button>
               <button
                 type="button"
@@ -909,17 +1138,12 @@ export function WorkerTasksPage() {
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                Completed History (
-                {
-                  complaints.filter((c) => normalizeComplaintStatus(c.status) === 'resolved')
-                    .length
-                }
-                )
+                Completed History ({completedTabCount})
               </button>
             </div>
           </div>
 
-          {filteredComplaints.length === 0 ? (
+          {filteredComplaints.length === 0 && filteredStandaloneTasks.length === 0 ? (
             <div className="bg-white rounded-3xl border border-stone-200 p-10 text-center">
               <Wrench className="w-10 h-10 text-stone-400 mx-auto mb-2" />
               <p className="text-sm font-bold text-stone-800">
@@ -1052,6 +1276,127 @@ export function WorkerTasksPage() {
                             setModalState({
                               complaint: c,
                               task: relatedTask,
+                              action: 'Completed',
+                            })
+                          }
+                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                        >
+                          Upload After Photo & Mark Completed
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {filteredStandaloneTasks.map((t) => {
+                const mapsUrl = getGoogleMapsUrl(null, t);
+
+                return (
+                  <div
+                    key={t.id}
+                    className="bg-white rounded-3xl border border-stone-200 p-5 shadow-xs space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-extrabold px-2.5 py-1 rounded-lg bg-stone-900 text-white">
+                          {t.id}
+                        </span>
+                        <StatusBadge status={t.status} />
+                        <UrgencyBadge urgency={t.priority} />
+                        <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200">
+                          Standalone Cleaning Task
+                        </span>
+                      </div>
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold border border-emerald-200"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        Open in Google Maps
+                      </a>
+                    </div>
+
+                    <div>
+                      <h3 className="text-base font-extrabold text-stone-900">{t.description}</h3>
+                      <p className="text-xs text-stone-600 mt-1">
+                        Assigned Squad: {t.assignedTeam || t.assigned_team}
+                      </p>
+                      <p className="text-xs text-stone-500 mt-2 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                        {t.area}
+                      </p>
+                    </div>
+
+                    {(t.beforePhotoUrl || t.afterPhotoUrl) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                        {t.beforePhotoUrl && (
+                          <div className="rounded-2xl border border-blue-200 overflow-hidden bg-blue-50/30">
+                            <div className="px-3 py-1.5 bg-blue-100/80 text-[11px] font-bold text-blue-900">
+                              Worker Before-Cleaning Photo
+                            </div>
+                            <img
+                              src={t.beforePhotoUrl}
+                              alt="Before work"
+                              className="w-full h-36 object-cover"
+                            />
+                          </div>
+                        )}
+                        {t.afterPhotoUrl && (
+                          <div className="rounded-2xl border border-emerald-200 overflow-hidden bg-emerald-50/30">
+                            <div className="px-3 py-1.5 bg-emerald-100/80 text-[11px] font-bold text-emerald-900">
+                              Worker After-Cleaning Photo
+                            </div>
+                            <img
+                              src={t.afterPhotoUrl}
+                              alt="After work"
+                              className="w-full h-36 object-cover"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {t.status !== 'Completed' && (
+                      <div className="pt-3 border-t border-stone-200 flex flex-wrap justify-end gap-2">
+                        {t.status === 'Assigned' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              workerUpdateTaskProgress(t.id, {
+                                taskId: t.id,
+                                taskStatus: 'Accepted',
+                                notes: `Task acknowledged by ${currentUser?.fullName}.`,
+                              })
+                            }
+                            className="px-3.5 py-2 rounded-xl border border-stone-300 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                          >
+                            Acknowledge Assignment
+                          </button>
+                        )}
+                        {t.status !== 'In Progress' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setModalState({
+                                complaint: null,
+                                task: t,
+                                action: 'In Progress',
+                              })
+                            }
+                            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                          >
+                            Start Work & Upload Before Photo
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setModalState({
+                              complaint: null,
+                              task: t,
                               action: 'Completed',
                             })
                           }

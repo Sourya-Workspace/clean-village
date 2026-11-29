@@ -527,6 +527,8 @@ export function SubmitComplaintPage() {
     const effectiveLat = issueLocation.lat ?? photoPayload?.gpsLatitude ?? null;
     const effectiveLng = issueLocation.lng ?? photoPayload?.gpsLongitude ?? null;
     const hasValidCoords = isValidCoordinatePair(effectiveLat, effectiveLng);
+    const resolvedPhotoUrl = photoPayload?.photoUrl || photoPayload?.dataUrl || '';
+    const resolvedPhotoBlob = photoPayload?.photoBlob || photoPayload?.blob || null;
 
     setSubmitting(true);
     try {
@@ -545,10 +547,10 @@ export function SubmitComplaintPage() {
         location_capture_method: issueLocation.locationCaptureMethod,
         location_confirmation_status: issueLocation.locationConfirmationStatus,
         urgency,
-        photoUrl: photoPayload?.photoUrl || '',
-        photoBlob: photoPayload?.photoBlob || null,
+        photoUrl: resolvedPhotoUrl,
+        photoBlob: resolvedPhotoBlob,
         photo_capture_source:
-          photoPayload?.captureSource || (photoPayload?.photoUrl ? 'gallery_upload' : 'none'),
+          photoPayload?.captureSource || (resolvedPhotoUrl ? 'gallery_upload' : 'none'),
         photo_gps_latitude: photoPayload?.gpsLatitude ?? (hasValidCoords ? Number(effectiveLat) : null),
         photo_gps_longitude:
           photoPayload?.gpsLongitude ?? (hasValidCoords ? Number(effectiveLng) : null),
@@ -806,12 +808,14 @@ export function SubmitComplaintPage() {
             label="Photographic Evidence (Take Live Photo with GPS Geotag or Upload from Gallery)"
             value={photoPayload}
             onChange={handlePhotoSelect}
-            onGpsCaptured={(gps) => {
-              if (gps && isValidCoordinatePair(gps.lat, gps.lng)) {
+            onGpsLocationCaptured={(gps) => {
+              const gpsLat = gps?.latitude ?? gps?.lat ?? null;
+              const gpsLng = gps?.longitude ?? gps?.lng ?? null;
+              if (gps && isValidCoordinatePair(gpsLat, gpsLng)) {
                 setIssueLocation((prev) => ({
                   ...prev,
-                  lat: prev.lat ?? gps.lat,
-                  lng: prev.lng ?? gps.lng,
+                  lat: prev.lat ?? gpsLat,
+                  lng: prev.lng ?? gpsLng,
                   locationCaptureMethod: 'live_camera_gps',
                   locationConfirmationStatus: `Confirmed via Live Camera GPS (±${
                     gps.accuracy || 15
